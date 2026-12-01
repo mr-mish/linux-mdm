@@ -1,0 +1,367 @@
+// Package server implements the linux-mdm server: the enrollment API, the
+// admin API and the WebSocket gateway that devices stay connected to.
+package server
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/mr-mish/linux-mdm/internal/pki"
+	"github.com/mr-mish/linux-mdm/internal/protocol"
+	"github.com/mr-mish/linux-mdm/internal/signing"
+	"github.com/mr-mish/linux-mdm/internal/store"
+)
+
+// Config configures a Server.
+type Config struct {
+	// PublicURL is the https URL devices use to reach the server, e.g.
+	// https://mdm.example.com:8443. It goes into enrollment strings.
+	PublicURL string
+	// ExtraHosts are additional DNS names or IPs for the server certificate.
+	ExtraHosts []string
+	// AdminToken authorizes the admin API (Bearer token).
+	AdminToken string
+	Store      store.Store
+	CA         *pki.CA
+	// Signer holds the online signing key and its root-issued cert.
+	Signer *signing.Signer
+	// RootPublic is the tenant root public key handed to devices at
+	// enrollment. The root private key never lives on the server.
+	RootPublic ed25519.PublicKey
+	TenantID   string
+
+	// Notifier fans out "desired state changed" across gateway nodes.
+	// Defaults to a LocalNotifier (single node).
+	Notifier Notifier
+
+	DeviceCertValidity time.Duration
+	Heartbeat          time.Duration
+	Logger             *slog.Logger
+}
+
+// Server is the linux-mdm server.
+type Server struct {
+	cfg    Config
+	log    *slog.Logger
+	hub    *hub
+	mux    *http.ServeMux
+	tlsCfg *tls.Config
+}
+
+// New validates the config and builds a server.
+func New(cfg Config) (*Server, error) {
+	if cfg.Store == nil || cfg.CA == nil || cfg.Signer == nil {
+		return nil, errors.New("store, CA and signer are required")
+	}
+	if len(cfg.AdminToken) < 16 {
+		return nil, errors.New("admin token must be at least 16 characters")
+	}
+	if cfg.TenantID == "" {
+		cfg.TenantID = store.DefaultTenant
+	}
+	if cfg.DeviceCertValidity == 0 {
+		cfg.DeviceCertValidity = 365 * 24 * time.Hour
+	}
+	if cfg.Heartbeat == 0 {
+		cfg.Heartbeat = 30 * time.Second
+	}
+	if cfg.Logger == nil {
+		cfg.Logger = slog.Default()
+	}
+	if cfg.Notifier == nil {
+		cfg.Notifier = &LocalNotifier{}
+	}
+	if err := cfg.Signer.Cert.Verify(cfg.RootPublic, cfg.TenantID, time.Now()); err != nil {
+		return nil, fmt.Errorf("signing certificate does not verify against the root key: %w", err)
+	}
+	u, err := url.Parse(cfg.PublicURL)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" {
+		return nil, fmt.Errorf("public URL must be https://host[:port], got %q", cfg.PublicURL)
+	}
+	hosts := append([]string{u.Hostname(), "localhost", "127.0.0.1", "::1"}, cfg.ExtraHosts...)
+	serverCert, err := cfg.CA.IssueServerCert(hosts, 2*365*24*time.Hour)
+	if err != nil {
+		return nil, err
+	}
+	s := &Server{cfg: cfg, log: cfg.Logger, hub: newHub()}
+	s.tlsCfg = &tls.Config{
+		MinVersion:   tls.VersionTLS12,
+		Certificates: []tls.Certificate{serverCert},
+		ClientCAs:    cfg.CA.Pool(),
+		// Enrollment happens before the device has a certificate, so
+		// client certs are optional at the TLS layer and required by
+		// the gateway handler.
+		ClientAuth: tls.VerifyClientCertIfGiven,
+	}
+	s.routes()
+	return s, nil
+}
+
+// TLSConfig returns the server's TLS configuration.
+func (s *Server) TLSConfig() *tls.Config { return s.tlsCfg }
+
+// Handler returns the HTTP handler.
+func (s *Server) Handler() http.Handler { return s.mux }
+
+// Serve serves HTTPS on ln until ctx is cancelled.
+func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
+	srv := &http.Server{
+		Handler:           s.mux,
+		TLSConfig:         s.tlsCfg,
+		ReadHeaderTimeout: 10 * time.Second,
+		ErrorLog:          slog.NewLogLogger(s.log.Handler(), slog.LevelDebug),
+	}
+	s.cfg.Notifier.Subscribe(ctx, s.onChange)
+	errc := make(chan error, 1)
+	go func() { errc <- srv.Serve(tls.NewListener(ln, s.tlsCfg)) }()
+	select {
+	case <-ctx.Done():
+		s.hub.closeAll()
+		shCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(shCtx)
+		return nil
+	case err := <-errc:
+		return err
+	}
+}
+
+func (s *Server) routes() {
+	m := http.NewServeMux()
+	m.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok\n")) })
+	m.HandleFunc("POST /v1/enroll", s.handleEnroll)
+	m.HandleFunc("GET /v1/ws", s.handleWS)
+	m.HandleFunc("POST /v1/admin/enrollment-tokens", s.admin(s.handleCreateToken))
+	m.HandleFunc("GET /v1/admin/devices", s.admin(s.handleListDevices))
+	m.HandleFunc("GET /v1/admin/devices/{id}", s.admin(s.handleGetDevice))
+	m.HandleFunc("POST /v1/admin/devices/{id}/revoke", s.admin(s.handleRevokeDevice))
+	m.HandleFunc("GET /v1/admin/devices/{id}/status", s.admin(s.handleDeviceStatus))
+	m.HandleFunc("GET /v1/admin/profiles", s.admin(s.handleListProfiles))
+	m.HandleFunc("GET /v1/admin/profiles/{name}", s.admin(s.handleGetProfile))
+	m.HandleFunc("PUT /v1/admin/profiles/{name}", s.admin(s.handlePutProfile))
+	m.HandleFunc("DELETE /v1/admin/profiles/{name}", s.admin(s.handleDeleteProfile))
+	m.HandleFunc("PUT /v1/admin/profiles/{name}/assignments", s.admin(s.handleAssign))
+	m.HandleFunc("GET /v1/admin/audit", s.admin(s.handleAudit))
+	s.mux = m
+}
+
+// --- helpers ---
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeErr(w http.ResponseWriter, status int, code, msg string) {
+	writeJSON(w, status, protocol.Error{Code: code, Message: msg})
+}
+
+func randomHex(n int) string {
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		panic(err)
+	}
+	return hex.EncodeToString(b)
+}
+
+func (s *Server) audit(ctx context.Context, actor, action, target string, detail any) {
+	var raw json.RawMessage
+	if detail != nil {
+		raw, _ = json.Marshal(detail)
+	}
+	if err := s.cfg.Store.AppendAudit(ctx, store.AuditEntry{TenantID: s.cfg.TenantID, Actor: actor, Action: action, Target: target, Detail: raw}); err != nil {
+		s.log.Error("audit write failed", "action", action, "err", err)
+	}
+}
+
+// --- enrollment ---
+
+func (s *Server) handleEnroll(w http.ResponseWriter, r *http.Request) {
+	var req protocol.EnrollRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad_request", "invalid JSON body")
+		return
+	}
+	if req.Token == "" || len(req.CSR) == 0 {
+		writeErr(w, http.StatusBadRequest, "bad_request", "token and csr are required")
+		return
+	}
+	deviceID := "dev_" + randomHex(10)
+	cert, err := s.cfg.CA.SignDeviceCSR(req.CSR, deviceID, s.cfg.DeviceCertValidity)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "bad_csr", err.Error())
+		return
+	}
+	d := &store.Device{
+		ID:           deviceID,
+		Hostname:     req.Device.Hostname,
+		OSID:         req.Device.OSID,
+		OSVersion:    req.Device.OSVersion,
+		OSPretty:     req.Device.OSPretty,
+		Kernel:       req.Device.Kernel,
+		Arch:         req.Device.Arch,
+		AgentVersion: req.Device.AgentVersion,
+		MachineID:    req.Device.MachineID,
+		CertSerial:   cert.SerialNumber.Text(16),
+	}
+	if err := s.cfg.Store.EnrollDevice(r.Context(), store.HashToken(req.Token), d); err != nil {
+		if errors.Is(err, store.ErrTokenInvalid) {
+			writeErr(w, http.StatusForbidden, "token_invalid", err.Error())
+			return
+		}
+		s.log.Error("enroll failed", "err", err)
+		writeErr(w, http.StatusInternalServerError, "internal", "enrollment failed")
+		return
+	}
+	s.audit(r.Context(), "device:"+deviceID, "device.enrolled", deviceID, map[string]string{
+		"hostname": d.Hostname, "os": d.OSPretty, "arch": d.Arch,
+	})
+	s.log.Info("device enrolled", "device", deviceID, "hostname", d.Hostname, "os", d.OSPretty, "arch", d.Arch)
+	writeJSON(w, http.StatusOK, protocol.EnrollResponse{
+		DeviceID:    deviceID,
+		TenantID:    d.TenantID,
+		Certificate: pki.EncodeCertPEM(cert),
+		CA:          pki.EncodeCertPEM(s.cfg.CA.Cert),
+		RootPublic:  s.cfg.RootPublic,
+		GatewayURL:  strings.Replace(strings.TrimRight(s.cfg.PublicURL, "/"), "https://", "wss://", 1) + "/v1/ws",
+	})
+}
+
+// --- admin API ---
+
+func (s *Server) admin(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		auth := r.Header.Get("Authorization")
+		tok, ok := strings.CutPrefix(auth, "Bearer ")
+		if !ok || !constantTimeEqual(tok, s.cfg.AdminToken) {
+			writeErr(w, http.StatusUnauthorized, "unauthorized", "admin token required")
+			return
+		}
+		h(w, r)
+	}
+}
+
+// CreateTokenRequest is the body of POST /v1/admin/enrollment-tokens.
+type CreateTokenRequest struct {
+	Label    string `json:"label"`
+	TTLHours int    `json:"ttl_hours"`
+}
+
+// CreateTokenResponse is returned by POST /v1/admin/enrollment-tokens.
+type CreateTokenResponse struct {
+	Enrollment string    `json:"enrollment"`
+	ExpiresAt  time.Time `json:"expires_at"`
+}
+
+func (s *Server) handleCreateToken(w http.ResponseWriter, r *http.Request) {
+	var req CreateTokenRequest
+	if r.ContentLength != 0 {
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&req); err != nil {
+			writeErr(w, http.StatusBadRequest, "bad_request", "invalid JSON body")
+			return
+		}
+	}
+	if req.TTLHours <= 0 {
+		req.TTLHours = 24
+	}
+	if req.TTLHours > 24*30 {
+		writeErr(w, http.StatusBadRequest, "bad_request", "ttl_hours must be at most 720")
+		return
+	}
+	raw := make([]byte, 24)
+	if _, err := rand.Read(raw); err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal", "rng failed")
+		return
+	}
+	token := base64.RawURLEncoding.EncodeToString(raw)
+	expires := time.Now().Add(time.Duration(req.TTLHours) * time.Hour).UTC()
+	if err := s.cfg.Store.CreateEnrollmentToken(r.Context(), s.cfg.TenantID, store.HashToken(token), req.Label, expires); err != nil {
+		s.log.Error("create token failed", "err", err)
+		writeErr(w, http.StatusInternalServerError, "internal", "could not create token")
+		return
+	}
+	s.audit(r.Context(), "admin", "enrollment_token.created", req.Label, map[string]any{"expires_at": expires})
+	writeJSON(w, http.StatusCreated, CreateTokenResponse{
+		Enrollment: protocol.EnrollmentInfo{ServerURL: strings.TrimRight(s.cfg.PublicURL, "/"), Token: token, CAFingerprint: s.cfg.CA.Fingerprint()}.Encode(),
+		ExpiresAt:  expires,
+	})
+}
+
+// DeviceView is a device as returned by the admin API.
+type DeviceView struct {
+	store.Device
+	Online bool `json:"online"`
+}
+
+func (s *Server) handleListDevices(w http.ResponseWriter, r *http.Request) {
+	devs, err := s.cfg.Store.ListDevices(r.Context(), s.cfg.TenantID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal", "list failed")
+		return
+	}
+	out := make([]DeviceView, 0, len(devs))
+	for _, d := range devs {
+		out = append(out, DeviceView{Device: d, Online: s.hub.online(d.ID)})
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) handleGetDevice(w http.ResponseWriter, r *http.Request) {
+	d, err := s.cfg.Store.GetDevice(r.Context(), r.PathValue("id"))
+	if err != nil || d.TenantID != s.cfg.TenantID {
+		writeErr(w, http.StatusNotFound, "not_found", "device not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, DeviceView{Device: *d, Online: s.hub.online(d.ID)})
+}
+
+func (s *Server) handleRevokeDevice(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	d, err := s.cfg.Store.GetDevice(r.Context(), id)
+	if err != nil || d.TenantID != s.cfg.TenantID {
+		writeErr(w, http.StatusNotFound, "not_found", "device not found")
+		return
+	}
+	if err := s.cfg.Store.RevokeDevice(r.Context(), id, time.Now()); err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal", "revoke failed")
+		return
+	}
+	s.hub.disconnect(id)
+	s.audit(r.Context(), "admin", "device.revoked", id, nil)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleAudit(w http.ResponseWriter, r *http.Request) {
+	entries, err := s.cfg.Store.ListAudit(r.Context(), s.cfg.TenantID, 200)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal", "audit read failed")
+		return
+	}
+	if entries == nil {
+		entries = []store.AuditEntry{}
+	}
+	writeJSON(w, http.StatusOK, entries)
+}
+
+// deviceFromTLS returns the device ID from a verified client certificate.
+func deviceFromTLS(r *http.Request) (*x509.Certificate, bool) {
+	if r.TLS == nil || len(r.TLS.VerifiedChains) == 0 || len(r.TLS.VerifiedChains[0]) == 0 {
+		return nil, false
+	}
+	return r.TLS.VerifiedChains[0][0], true
+}

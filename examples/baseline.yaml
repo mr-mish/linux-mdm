@@ -1,0 +1,34 @@
+# Security baseline for the demo fleet.
+#   mdmctl profile apply -f examples/baseline.yaml
+#   mdmctl profile assign baseline --all
+name: baseline
+enforcement: remediate   # or "report" to only detect drift
+declarations:
+  - identifier: com.linuxmdm.baseline.firewall
+    domain: security.firewall
+    settings:
+      enabled: true
+      default_incoming: deny
+      allow: ["8443/tcp"]     # 22/tcp is always kept open unless keep_ssh: false
+
+  - identifier: com.linuxmdm.baseline.screenlock
+    domain: desktop.screenlock      # GNOME only; headless Pis report "unsupported"
+    settings:
+      idle_delay_seconds: 300
+      lock_delay_seconds: 0
+
+  - identifier: com.linuxmdm.baseline.ssh
+    domain: security.ssh
+    settings:
+      permit_root_login: "no"
+      password_authentication: false
+      x11_forwarding: false
+      max_auth_tries: 4
+
+  - identifier: com.linuxmdm.baseline.packages
+    domain: packages.required
+    settings:
+      required: [curl, git]
+      by_family:
+        debian: [unattended-upgrades]
+        fedora: [dnf-automatic]

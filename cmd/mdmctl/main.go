@@ -1,0 +1,247 @@
+// Command mdmctl is the linux-mdm admin command-line tool.
+package main
+
+import (
+	"bytes"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/mr-mish/linux-mdm/internal/keys"
+	"github.com/mr-mish/linux-mdm/internal/pki"
+	"github.com/mr-mish/linux-mdm/internal/server"
+	"github.com/mr-mish/linux-mdm/internal/signing"
+	"github.com/mr-mish/linux-mdm/internal/store"
+)
+
+const usageText = `usage: mdmctl <command> [flags]
+
+key management (offline):
+  keys init    --out DIR [--tenant default] [--valid-days 90]
+               create a root key (DIR/root) and a signing key (DIR/server)
+  keys rotate  --root DIR/root/root.key --server-dir DIR/server [--tenant default] [--valid-days 90]
+               issue a new signing key; devices keep working without re-enrolling
+
+server admin (uses MDM_SERVER, MDM_ADMIN_TOKEN, MDM_CA_FILE):
+  token create [--label NAME] [--ttl-hours 24]   print an enrollment string
+  devices list
+  devices show DEVICE_ID                         declarations and inventory
+  devices revoke DEVICE_ID
+  profile apply -f FILE.yaml                     create or update a profile
+  profile assign NAME (--all | --device ID ...)  set who gets a profile
+  profile unassign NAME
+  profile list
+  profile delete NAME
+  audit list
+`
+
+func die(format string, a ...any) {
+	fmt.Fprintf(os.Stderr, "mdmctl: "+format+"\n", a...)
+	os.Exit(1)
+}
+
+func main() {
+	if len(os.Args) < 3 {
+		fmt.Fprint(os.Stderr, usageText)
+		os.Exit(2)
+	}
+	cmd, sub, args := os.Args[1], os.Args[2], os.Args[3:]
+	switch cmd + " " + sub {
+	case "keys init":
+		keysInit(args)
+	case "keys rotate":
+		keysRotate(args)
+	case "token create":
+		tokenCreate(args)
+	case "devices list":
+		devicesList()
+	case "devices revoke":
+		if len(args) != 1 {
+			die("usage: mdmctl devices revoke DEVICE_ID")
+		}
+		devicesRevoke(args[0])
+	case "devices show":
+		if len(args) != 1 {
+			die("usage: mdmctl devices show DEVICE_ID")
+		}
+		devicesShow(args[0])
+	case "profile apply":
+		profileApply(args)
+	case "profile assign":
+		profileAssign(args)
+	case "profile unassign":
+		if len(args) != 1 {
+			die("usage: mdmctl profile unassign NAME")
+		}
+		call("PUT", "/v1/admin/profiles/"+args[0]+"/assignments", server.AssignRequest{Targets: []string{}}, nil)
+		fmt.Printf("Profile %s is no longer assigned to any device.\n", args[0])
+	case "profile list":
+		profileList()
+	case "profile delete":
+		if len(args) != 1 {
+			die("usage: mdmctl profile delete NAME")
+		}
+		call("DELETE", "/v1/admin/profiles/"+args[0], nil, nil)
+		fmt.Printf("Deleted profile %s.\n", args[0])
+	case "audit list":
+		auditList()
+	default:
+		fmt.Fprint(os.Stderr, usageText)
+		os.Exit(2)
+	}
+}
+
+func keysInit(args []string) {
+	fs := flag.NewFlagSet("keys init", flag.ExitOnError)
+	out := fs.String("out", "", "output directory")
+	tenant := fs.String("tenant", store.DefaultTenant, "tenant ID")
+	days := fs.Int("valid-days", 90, "signing key validity in days")
+	fs.Parse(args)
+	if *out == "" {
+		die("--out is required")
+	}
+	rootPath := filepath.Join(*out, "root", "root.key")
+	if _, err := os.Stat(rootPath); err == nil {
+		die("%s already exists; use `mdmctl keys rotate` to issue a new signing key", rootPath)
+	}
+	root, err := signing.GenerateKey()
+	if err != nil {
+		die("%v", err)
+	}
+	if err := signing.WriteKey(rootPath, "root", root); err != nil {
+		die("%v", err)
+	}
+	cert, err := keys.IssueSigningKey(root, *tenant, filepath.Join(*out, "server"), time.Duration(*days)*24*time.Hour)
+	if err != nil {
+		die("%v", err)
+	}
+	fmt.Printf("Root key:    %s  (key id %s). Keep this offline; the server must not have it.\n", rootPath, cert.RootKeyID)
+	fmt.Printf("Server keys: %s  (signing key %s, valid until %s)\n", filepath.Join(*out, "server"), cert.KeyID, cert.NotAfter.Format(time.DateOnly))
+}
+
+func keysRotate(args []string) {
+	fs := flag.NewFlagSet("keys rotate", flag.ExitOnError)
+	rootPath := fs.String("root", "", "path to root.key")
+	serverDir := fs.String("server-dir", "", "server key directory to update")
+	tenant := fs.String("tenant", store.DefaultTenant, "tenant ID")
+	days := fs.Int("valid-days", 90, "signing key validity in days")
+	fs.Parse(args)
+	if *rootPath == "" || *serverDir == "" {
+		die("--root and --server-dir are required")
+	}
+	root, err := signing.ReadKey(*rootPath)
+	if err != nil {
+		die("%v", err)
+	}
+	cert, err := keys.IssueSigningKey(root, *tenant, *serverDir, time.Duration(*days)*24*time.Hour)
+	if err != nil {
+		die("%v", err)
+	}
+	fmt.Printf("New signing key %s, valid until %s. Restart the server to use it.\n", cert.KeyID, cert.NotAfter.Format(time.DateOnly))
+}
+
+// --- API client ---
+
+func client() (*http.Client, string, string) {
+	srv := strings.TrimRight(os.Getenv("MDM_SERVER"), "/")
+	tok := os.Getenv("MDM_ADMIN_TOKEN")
+	caFile := os.Getenv("MDM_CA_FILE")
+	if srv == "" || tok == "" || caFile == "" {
+		die("set MDM_SERVER (e.g. https://localhost:8443), MDM_ADMIN_TOKEN and MDM_CA_FILE (the server's ca.crt)")
+	}
+	b, err := os.ReadFile(caFile)
+	if err != nil {
+		die("%v", err)
+	}
+	ca, err := pki.ParseCertPEM(b)
+	if err != nil {
+		die("%s: %v", caFile, err)
+	}
+	pool := x509.NewCertPool()
+	pool.AddCert(ca)
+	return &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool}}}, srv, tok
+}
+
+func call(method, path string, body, out any) {
+	c, srv, tok := client()
+	var r io.Reader
+	if body != nil {
+		b, _ := json.Marshal(body)
+		r = bytes.NewReader(b)
+	}
+	req, _ := http.NewRequest(method, srv+path, r)
+	req.Header.Set("Authorization", "Bearer "+tok)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.Do(req)
+	if err != nil {
+		die("%v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		b, _ := io.ReadAll(resp.Body)
+		die("%s %s: %s %s", method, path, resp.Status, strings.TrimSpace(string(b)))
+	}
+	if out != nil {
+		if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+			die("decode response: %v", err)
+		}
+	}
+}
+
+func tokenCreate(args []string) {
+	fs := flag.NewFlagSet("token create", flag.ExitOnError)
+	label := fs.String("label", "", "label for the audit log")
+	ttl := fs.Int("ttl-hours", 24, "hours until the token expires")
+	fs.Parse(args)
+	var resp server.CreateTokenResponse
+	call("POST", "/v1/admin/enrollment-tokens", server.CreateTokenRequest{Label: *label, TTLHours: *ttl}, &resp)
+	fmt.Fprintf(os.Stderr, "Single-use enrollment string, expires %s. On the device run:\n  sudo mdm-agent enroll '<string>'\n", resp.ExpiresAt.Local().Format(time.RFC1123))
+	fmt.Println(resp.Enrollment)
+}
+
+func devicesList() {
+	var devs []server.DeviceView
+	call("GET", "/v1/admin/devices", nil, &devs)
+	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(w, "DEVICE\tHOSTNAME\tOS\tARCH\tAGENT\tSTATE\tLAST SEEN")
+	for _, d := range devs {
+		state := "offline"
+		if d.Online {
+			state = "online"
+		}
+		if d.RevokedAt != nil {
+			state = "revoked"
+		}
+		seen := "never"
+		if d.LastSeenAt != nil {
+			seen = time.Since(*d.LastSeenAt).Round(time.Second).String() + " ago"
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", d.ID, d.Hostname, d.OSPretty, d.Arch, d.AgentVersion, state, seen)
+	}
+	w.Flush()
+}
+
+func devicesRevoke(id string) {
+	call("POST", "/v1/admin/devices/"+id+"/revoke", nil, nil)
+	fmt.Printf("Revoked %s.\n", id)
+}
+
+func auditList() {
+	var entries []store.AuditEntry
+	call("GET", "/v1/admin/audit", nil, &entries)
+	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(w, "TIME\tACTOR\tACTION\tTARGET\tDETAIL")
+	for _, e := range entries {
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", e.At.Local().Format(time.DateTime), e.Actor, e.Action, e.Target, string(e.Detail))
+	}
+	w.Flush()
+}

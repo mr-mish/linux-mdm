@@ -1,0 +1,118 @@
+// Command mdm-server runs the linux-mdm server.
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+
+	"github.com/mr-mish/linux-mdm/internal/keys"
+	"github.com/mr-mish/linux-mdm/internal/pki"
+	"github.com/mr-mish/linux-mdm/internal/server"
+	"github.com/mr-mish/linux-mdm/internal/store"
+	"github.com/mr-mish/linux-mdm/internal/version"
+)
+
+func env(name, def string) string {
+	if v := os.Getenv(name); v != "" {
+		return v
+	}
+	return def
+}
+
+func main() {
+	listen := flag.String("listen", env("MDM_LISTEN", ":8443"), "address to listen on (MDM_LISTEN)")
+	publicURL := flag.String("public-url", env("MDM_PUBLIC_URL", ""), "https URL devices use to reach this server (MDM_PUBLIC_URL)")
+	dbURL := flag.String("database-url", env("MDM_DATABASE_URL", ""), "Postgres URL; empty uses an in-memory store (MDM_DATABASE_URL)")
+	dataDir := flag.String("data-dir", env("MDM_DATA_DIR", "/var/lib/linux-mdm-server"), "directory for the device CA (MDM_DATA_DIR)")
+	keysDir := flag.String("keys-dir", env("MDM_KEYS_DIR", "/etc/linux-mdm-server/keys"), "directory with signing.key, signing.cert.json, root.pub.json (MDM_KEYS_DIR)")
+	adminToken := flag.String("admin-token", env("MDM_ADMIN_TOKEN", ""), "bearer token for the admin API (MDM_ADMIN_TOKEN)")
+	extraHosts := flag.String("extra-hosts", env("MDM_EXTRA_HOSTS", ""), "comma-separated extra DNS names/IPs for the server certificate (MDM_EXTRA_HOSTS)")
+	debug := flag.Bool("debug", os.Getenv("MDM_DEBUG") != "", "debug logging (MDM_DEBUG)")
+	showVersion := flag.Bool("version", false, "print version and exit")
+	flag.Parse()
+
+	if *showVersion {
+		fmt.Println(version.Version)
+		return
+	}
+	level := slog.LevelInfo
+	if *debug {
+		level = slog.LevelDebug
+	}
+	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
+	if err := run(log, *listen, *publicURL, *dbURL, *dataDir, *keysDir, *adminToken, *extraHosts); err != nil {
+		log.Error("server failed", "err", err)
+		os.Exit(1)
+	}
+}
+
+func run(log *slog.Logger, listen, publicURL, dbURL, dataDir, keysDir, adminToken, extraHosts string) error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	if publicURL == "" {
+		return fmt.Errorf("--public-url is required, e.g. https://mdm.example.com:8443")
+	}
+	k, err := keys.LoadServer(keysDir)
+	if err != nil {
+		return fmt.Errorf("load keys from %s (create them with `mdmctl keys init`): %w", keysDir, err)
+	}
+	ca, err := pki.LoadOrCreateCA(dataDir)
+	if err != nil {
+		return fmt.Errorf("device CA: %w", err)
+	}
+
+	var st store.Store
+	var notifier server.Notifier
+	if dbURL == "" {
+		log.Warn("no --database-url set; using an in-memory store, all data is lost on restart")
+		st = store.NewMemory()
+	} else {
+		p, err := store.OpenPostgres(ctx, dbURL)
+		if err != nil {
+			return err
+		}
+		st = p
+		notifier = &server.PGNotifier{Pool: p.Pool, Log: log}
+	}
+	defer st.Close()
+	if err := st.EnsureTenant(ctx, k.Root.TenantID, k.Root.TenantID); err != nil {
+		return err
+	}
+
+	var hosts []string
+	for _, h := range strings.Split(extraHosts, ",") {
+		if h = strings.TrimSpace(h); h != "" {
+			hosts = append(hosts, h)
+		}
+	}
+	srv, err := server.New(server.Config{
+		PublicURL:  publicURL,
+		ExtraHosts: hosts,
+		AdminToken: adminToken,
+		Store:      st,
+		CA:         ca,
+		Signer:     k.Signer,
+		RootPublic: k.Root.PublicKey,
+		TenantID:   k.Root.TenantID,
+		Notifier:   notifier,
+		Logger:     log,
+	})
+	if err != nil {
+		return err
+	}
+	ln, err := net.Listen("tcp", listen)
+	if err != nil {
+		return err
+	}
+	log.Info("linux-mdm server listening", "addr", ln.Addr().String(), "public_url", publicURL, "version", version.Version,
+		"tenant", k.Root.TenantID, "signing_key", k.Signer.Cert.KeyID, "signing_key_expires", k.Signer.Cert.NotAfter, "ca_sha256", ca.Fingerprint())
+	return srv.Serve(ctx, ln)
+}
