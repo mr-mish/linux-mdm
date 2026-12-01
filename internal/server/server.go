@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
@@ -47,6 +48,10 @@ type Config struct {
 	// Notifier fans out "desired state changed" across gateway nodes.
 	// Defaults to a LocalNotifier (single node).
 	Notifier Notifier
+
+	// Console is the built admin web console, served at /. Nil serves a
+	// short note on how to build it.
+	Console fs.FS
 
 	DeviceCertValidity time.Duration
 	Heartbeat          time.Duration
@@ -159,7 +164,36 @@ func (s *Server) routes() {
 	m.HandleFunc("DELETE /v1/admin/profiles/{name}", s.admin(s.handleDeleteProfile))
 	m.HandleFunc("PUT /v1/admin/profiles/{name}/assignments", s.admin(s.handleAssign))
 	m.HandleFunc("GET /v1/admin/audit", s.admin(s.handleAudit))
+	m.Handle("GET /", s.console())
 	s.mux = m
+}
+
+// console serves the admin web UI. It holds no secrets; it calls the
+// admin API with the token the admin types in.
+func (s *Server) console() http.Handler {
+	if s.cfg.Console == nil {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/" {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			w.Write([]byte("linux-mdm server is running. The web console was not built into this binary; run `make web build`.\n"))
+		})
+	}
+	files := http.FileServerFS(s.cfg.Console)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "no-referrer")
+		if strings.HasPrefix(r.URL.Path, "/assets/") {
+			h.Set("Cache-Control", "public, max-age=31536000, immutable")
+		} else {
+			h.Set("Cache-Control", "no-cache")
+		}
+		files.ServeHTTP(w, r)
+	})
 }
 
 // --- helpers ---
@@ -309,6 +343,9 @@ func (s *Server) handleCreateToken(w http.ResponseWriter, r *http.Request) {
 type DeviceView struct {
 	store.Device
 	Online bool `json:"online"`
+	// Compliance counts declarations by state (applied, drifted, failed,
+	// unsupported, pending). Only set in the device list.
+	Compliance map[string]int `json:"compliance,omitempty"`
 }
 
 func (s *Server) handleListDevices(w http.ResponseWriter, r *http.Request) {
@@ -319,7 +356,13 @@ func (s *Server) handleListDevices(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]DeviceView, 0, len(devs))
 	for _, d := range devs {
-		out = append(out, DeviceView{Device: d, Online: s.hub.online(d.ID)})
+		v := DeviceView{Device: d, Online: s.hub.online(d.ID), Compliance: map[string]int{}}
+		if decls, err := s.declarationViews(r.Context(), &d); err == nil {
+			for _, dv := range decls {
+				v.Compliance[dv.State]++
+			}
+		}
+		out = append(out, v)
 	}
 	writeJSON(w, http.StatusOK, out)
 }

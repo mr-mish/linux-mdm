@@ -2,15 +2,15 @@
 
 Declarative device management for Linux laptops, VMs and Raspberry Pis, in the spirit of Jamf Pro and Apple's Declarative Device Management. Admins describe desired state; each device reconciles itself and reports back.
 
-Status: **steps 1 and 2 of the demo plan**. Devices enroll, hold a live mTLS WebSocket connection, receive signed profiles the moment an admin changes them, enforce them (also offline), and report per-declaration status and inventory. The web console comes in step 3.
+Status: **steps 1 to 3 of the demo plan**. Devices enroll, hold a live mTLS WebSocket connection, receive signed profiles the moment an admin changes them, enforce them (also offline), and report per-declaration status and inventory. Admins work from a web console or `mdmctl`, and can lock, re-enroll or retire a device remotely. Packaging and the 10-device fleet run come in step 4.
 
 ## Components
 
 | Binary | Runs on | What it does |
 |---|---|---|
-| `mdm-server` | server | Enrollment API, admin API, WebSocket gateway, Postgres store |
-| `mdm-agent` | each device (root, systemd) | Enrolls, keeps a connection to the server, reports device facts |
-| `mdmctl` | admin workstation | Creates keys and enrollment strings, lists and revokes devices, reads the audit log |
+| `mdm-server` | server | Enrollment API, admin API, WebSocket gateway, Postgres store, web console at `/` |
+| `mdm-agent` | each device (root, systemd) | Enrolls, keeps a connection to the server, enforces profiles, runs remote actions, reports status and inventory |
+| `mdmctl` | admin workstation | Creates keys and enrollment strings, manages profiles and devices, runs remote actions, reads the audit log |
 
 ## Trust model
 
@@ -22,10 +22,10 @@ Status: **steps 1 and 2 of the demo plan**. Devices enroll, hold a live mTLS Web
 
 ## Quick start (local)
 
-Requires Go 1.24+ and Postgres 16 (or Docker).
+Requires Go 1.24+, Node 20+ (for the console) and Postgres 16 (or Docker).
 
 ```sh
-make build
+make all        # console + binaries; `make build` skips the console
 
 # 1. Keys: the root key goes in keys/root (keep it offline), server keys in keys/server.
 bin/mdmctl keys init --out keys
@@ -49,9 +49,14 @@ bin/mdmctl profile apply -f examples/baseline.yaml
 bin/mdmctl profile assign baseline --all
 bin/mdmctl devices list
 bin/mdmctl devices show dev_...
+bin/mdmctl devices action dev_... lock --wait     # or reenroll, retire
 bin/mdmctl devices revoke dev_...
 bin/mdmctl audit list
+
+# 6. Or open the console: https://<server>:8443/ and sign in with MDM_ADMIN_TOKEN.
 ```
+
+The server certificate comes from the server's own CA (`data/ca.crt`), so a browser warns until you import that CA or accept the warning once.
 
 With Docker: `mdmctl keys init --out deploy/keys`, then
 `MDM_PUBLIC_HOST=<LAN IP> MDM_ADMIN_TOKEN=<random> docker compose -f deploy/docker-compose.yml up -d`.
@@ -71,6 +76,22 @@ Each device reports every declaration as `applied`, `drifted`, `failed` or `unsu
 
 Changes reach devices immediately: the server publishes over Postgres `LISTEN/NOTIFY`, so it works with several server nodes. Bundles are signed; the agent rejects anything not signed by a key the tenant root certified, and any declaration that goes back to an older version.
 
+## Console
+
+`mdm-server` serves the admin console at `/`. It shows the fleet with live online state and per-device compliance, each device's declarations, inventory and action history, lets you edit and assign profiles (changes push within seconds), enroll new devices and read the audit log. It signs in with the admin token and keeps it only for the browser tab.
+
+For console development: `cd web && npm ci && MDM_SERVER=https://localhost:8443 npm run dev` proxies the API to a running server.
+
+## Remote actions
+
+| Action | On the device | Notes |
+|---|---|---|
+| `lock` | `loginctl lock-sessions` | Fails cleanly where there is no logind (some containers). |
+| `reenroll` | New key and certificate via `POST /v1/renew` over the current mTLS identity, then reconnect | The old certificate stops working at once. |
+| `retire` | Removes the screen lock dconf files and SSH drop-in, reports back, deletes its enrollment and stops | Firewall and package changes stay. The server marks the device retired and revoked; the systemd unit doesn't start again without an enrollment. |
+
+Actions are signed by the tenant signing key like profiles, checked against the device ID, and run at most once per command ID. An action for an offline device waits and runs when it next connects. Remote wipe is out of scope for v1.
+
 ## Building for the fleet
 
 `make cross` produces static binaries for `linux/amd64` (laptops, VMs) and `linux/arm64` (Raspberry Pi 3/4/5 on 64-bit Raspberry Pi OS or Ubuntu) in `dist/`.
@@ -82,7 +103,7 @@ make test       # unit + end-to-end tests with the in-memory store
 make test-pg    # same, plus the Postgres store (set MDM_TEST_DATABASE_URL)
 ```
 
-The end-to-end tests run the real server and agent over TLS: a 10-device mixed-distro, mixed-architecture fleet; push, drift and remediation; offline enforcement; conflict rejection; and (with Postgres) two server nodes fanning out a change.
+The end-to-end tests run the real server and agent over TLS: a 10-device mixed-distro, mixed-architecture fleet; push, drift and remediation; offline enforcement; conflict rejection; lock, re-enroll and retire (including an action queued while offline); and (with Postgres) two server nodes fanning out a change.
 
 ## Layout
 
@@ -101,6 +122,7 @@ internal/
   server/       HTTP API and WebSocket gateway
   store/        Postgres and in-memory stores, SQL migrations
   osinfo/       OS facts (os-release, kernel, arch)
+web/            admin console (Vue 3 + TypeScript + Vite), embedded in mdm-server
 deploy/         docker-compose stack
 packaging/      systemd unit
 ```

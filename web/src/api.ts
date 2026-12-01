@@ -1,0 +1,163 @@
+// Typed client for the mdm-server admin API.
+
+export type DeclState = 'applied' | 'drifted' | 'failed' | 'unsupported' | 'pending'
+
+export interface Device {
+  id: string
+  tenant_id: string
+  hostname: string
+  os_id: string
+  os_version: string
+  os_pretty_name: string
+  kernel: string
+  arch: string
+  agent_version: string
+  cert_serial: string
+  enrolled_at: string
+  last_seen_at?: string | null
+  revoked_at?: string | null
+  retired_at?: string | null
+  online: boolean
+  compliance?: Partial<Record<DeclState, number>>
+}
+
+export interface DeclarationView {
+  identifier: string
+  domain: string
+  profile: string
+  enforcement: string
+  version: number
+  state: DeclState
+  reason?: string
+  reported_version?: number
+  updated_at?: string
+}
+
+export interface StatusItem {
+  key: string
+  value: unknown
+  updated_at: string
+}
+
+export interface DeviceStatus {
+  device: Device
+  declarations: DeclarationView[]
+  items: StatusItem[]
+}
+
+export interface Command {
+  id: string
+  device_id: string
+  action: 'lock' | 'reenroll' | 'retire'
+  state: 'pending' | 'sent' | 'succeeded' | 'failed' | 'cancelled'
+  detail?: string
+  created_at: string
+  updated_at: string
+}
+
+export interface Declaration {
+  identifier: string
+  type: string
+  version: number
+  server_token?: string
+  payload: { domain: string; settings: unknown }
+}
+
+export interface Profile {
+  name: string
+  enforcement: 'report' | 'remediate'
+  declarations: Declaration[]
+  targets: string[]
+  updated_at: string
+}
+
+export interface ConfigDeclaration {
+  identifier: string
+  domain: string
+  settings: unknown
+}
+
+export interface AuditEntry {
+  at: string
+  actor: string
+  action: string
+  target: string
+  detail?: unknown
+}
+
+export class ApiError extends Error {
+  constructor(public status: number, public code: string, message: string) {
+    super(message)
+  }
+}
+
+const TOKEN_KEY = 'linux-mdm-admin-token'
+
+export function getToken(): string | null {
+  try {
+    return sessionStorage.getItem(TOKEN_KEY)
+  } catch {
+    return null
+  }
+}
+
+export function setToken(t: string | null) {
+  try {
+    if (t) sessionStorage.setItem(TOKEN_KEY, t)
+    else sessionStorage.removeItem(TOKEN_KEY)
+  } catch {
+    /* private mode: the token lives only for this page */
+  }
+  memoryToken = t
+}
+
+let memoryToken: string | null = getToken()
+
+export const unauthorized = new EventTarget()
+
+async function call<T>(method: string, path: string, body?: unknown, token = memoryToken): Promise<T> {
+  const res = await fetch(path, {
+    method,
+    headers: {
+      Authorization: `Bearer ${token ?? ''}`,
+      ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+    },
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  })
+  if (res.status === 401) {
+    unauthorized.dispatchEvent(new Event('unauthorized'))
+  }
+  if (!res.ok) {
+    let code = 'error'
+    let message = res.statusText
+    try {
+      const e = await res.json()
+      code = e.code ?? code
+      message = e.message ?? message
+    } catch {
+      /* not JSON */
+    }
+    throw new ApiError(res.status, code, message)
+  }
+  if (res.status === 204) return undefined as T
+  return (await res.json()) as T
+}
+
+export const api = {
+  check: (token: string) => call<Device[]>('GET', '/v1/admin/devices', undefined, token),
+  devices: () => call<Device[]>('GET', '/v1/admin/devices'),
+  deviceStatus: (id: string) => call<DeviceStatus>('GET', `/v1/admin/devices/${encodeURIComponent(id)}/status`),
+  commands: (id: string) => call<Command[]>('GET', `/v1/admin/devices/${encodeURIComponent(id)}/commands`),
+  action: (id: string, action: Command['action']) =>
+    call<Command>('POST', `/v1/admin/devices/${encodeURIComponent(id)}/actions`, { action }),
+  revoke: (id: string) => call<void>('POST', `/v1/admin/devices/${encodeURIComponent(id)}/revoke`),
+  enrollmentToken: (label: string) =>
+    call<{ enrollment: string; expires_at: string }>('POST', '/v1/admin/enrollment-tokens', { label }),
+  profiles: () => call<Profile[]>('GET', '/v1/admin/profiles'),
+  putProfile: (name: string, enforcement: string, declarations: ConfigDeclaration[]) =>
+    call<Profile>('PUT', `/v1/admin/profiles/${encodeURIComponent(name)}`, { enforcement, declarations }),
+  deleteProfile: (name: string) => call<void>('DELETE', `/v1/admin/profiles/${encodeURIComponent(name)}`),
+  assign: (name: string, targets: string[]) =>
+    call<Profile>('PUT', `/v1/admin/profiles/${encodeURIComponent(name)}/assignments`, { targets }),
+  audit: () => call<AuditEntry[]>('GET', '/v1/admin/audit'),
+}

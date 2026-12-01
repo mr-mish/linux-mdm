@@ -17,6 +17,7 @@ import (
 	"github.com/mr-mish/linux-mdm/internal/server"
 	"github.com/mr-mish/linux-mdm/internal/store"
 	"github.com/mr-mish/linux-mdm/internal/version"
+	"github.com/mr-mish/linux-mdm/web"
 )
 
 func env(name, def string) string {
@@ -103,6 +104,7 @@ func run(log *slog.Logger, listen, publicURL, dbURL, dataDir, keysDir, adminToke
 		RootPublic: k.Root.PublicKey,
 		TenantID:   k.Root.TenantID,
 		Notifier:   notifier,
+		Console:    web.Console(),
 		Logger:     log,
 	})
 	if err != nil {
@@ -113,6 +115,6 @@ func run(log *slog.Logger, listen, publicURL, dbURL, dataDir, keysDir, adminToke
 		return err
 	}
 	log.Info("linux-mdm server listening", "addr", ln.Addr().String(), "public_url", publicURL, "version", version.Version,
-		"tenant", k.Root.TenantID, "signing_key", k.Signer.Cert.KeyID, "signing_key_expires", k.Signer.Cert.NotAfter, "ca_sha256", ca.Fingerprint())
+		"tenant", k.Root.TenantID, "signing_key", k.Signer.Cert.KeyID, "signing_key_expires", k.Signer.Cert.NotAfter, "ca_sha256", ca.Fingerprint(), "console", web.Console() != nil)
 	return srv.Serve(ctx, ln)
 }
