@@ -67,16 +67,30 @@ func (d *Declaration) Validate() error {
 	return nil
 }
 
+// Canonical returns a JSON value with sorted object keys and no
+// insignificant whitespace, preserving number text. Storage layers such
+// as Postgres jsonb reorder keys, so tokens must not depend on key order.
+func Canonical(raw json.RawMessage) ([]byte, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		return nil, err
+	}
+	return json.Marshal(v) // encoding/json sorts map keys
+}
+
 // ComputeServerToken returns a token that changes whenever the
-// declaration's identity, version or content changes.
+// declaration's identity, version or content changes, and not when only
+// key order or whitespace changes.
 func (d *Declaration) ComputeServerToken() (string, error) {
-	var compact bytes.Buffer
-	if err := json.Compact(&compact, d.Payload); err != nil {
-		return "", fmt.Errorf("compact payload: %w", err)
+	canon, err := Canonical(d.Payload)
+	if err != nil {
+		return "", fmt.Errorf("canonicalize payload: %w", err)
 	}
 	h := sha256.New()
 	fmt.Fprintf(h, "%s\x00%s\x00%d\x00", d.Type, d.Identifier, d.Version)
-	h.Write(compact.Bytes())
+	h.Write(canon)
 	return hex.EncodeToString(h.Sum(nil))[:32], nil
 }
 

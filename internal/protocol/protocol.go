@@ -4,9 +4,11 @@ package protocol
 
 import (
 	"encoding/base64"
+
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/mr-mish/linux-mdm/internal/declaration"
 	"strings"
 )
 
@@ -86,6 +88,8 @@ const (
 	TypeHello   = "hello"   // agent -> server, first message
 	TypeWelcome = "welcome" // server -> agent
 	TypeError   = "error"   // either direction
+	TypeBundle  = "bundle"  // server -> agent: signing.Envelope wrapping a Bundle
+	TypeStatus  = "status"  // agent -> server: StatusReport
 )
 
 // Envelope wraps every WebSocket message.
@@ -127,4 +131,42 @@ type Welcome struct {
 type Error struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
+}
+
+// BundleItem is a declaration plus the enforcement level of the profile it
+// came from.
+type BundleItem struct {
+	declaration.Declaration
+	Enforcement string `json:"enforcement"`
+}
+
+// Bundle is everything that applies to one device. It travels inside a
+// signed envelope; the manifest lists the same declarations as Items.
+type Bundle struct {
+	Manifest declaration.Manifest `json:"manifest"`
+	Items    []BundleItem         `json:"items"`
+}
+
+// Declaration states reported by the agent.
+const (
+	StateApplied     = "applied"
+	StateDrifted     = "drifted"
+	StateFailed      = "failed"
+	StateUnsupported = "unsupported"
+)
+
+// DeclarationStatus is the agent's report on one declaration.
+type DeclarationStatus struct {
+	Identifier string `json:"identifier"`
+	Version    uint64 `json:"version"`
+	State      string `json:"state"`
+	Reason     string `json:"reason,omitempty"`
+}
+
+// StatusReport is sent after each reconcile and when status items change.
+// Full is set on the daily snapshot and after reconnecting.
+type StatusReport struct {
+	Full         bool                       `json:"full"`
+	Declarations []DeclarationStatus        `json:"declarations,omitempty"`
+	Items        map[string]json.RawMessage `json:"items,omitempty"`
 }

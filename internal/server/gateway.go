@@ -21,8 +21,23 @@ type hub struct {
 }
 
 type deviceConn struct {
-	ws     *websocket.Conn
-	cancel context.CancelFunc
+	ws       *websocket.Conn
+	cancel   context.CancelFunc
+	tenantID string
+	deviceID string
+
+	mu         sync.Mutex // serializes writes
+	lastDigest string
+}
+
+func (h *hub) snapshot() []*deviceConn {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := make([]*deviceConn, 0, len(h.conns))
+	for _, c := range h.conns {
+		out = append(out, c)
+	}
+	return out
 }
 
 func newHub() *hub { return &hub{conns: map[string]*deviceConn{}} }
@@ -103,7 +118,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	ws.SetReadLimit(1 << 20)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	conn := &deviceConn{ws: ws, cancel: cancel}
+	conn := &deviceConn{ws: ws, cancel: cancel, tenantID: d.TenantID, deviceID: deviceID}
 	log := s.log.With("device", deviceID)
 
 	// First message must be Hello.
@@ -133,13 +148,17 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 		HeartbeatSeconds:  int(s.cfg.Heartbeat / time.Second),
 		ServerTimeUnixSec: time.Now().Unix(),
 	})
-	if err := wsjson.Write(ctx, ws, welcome); err != nil {
+	conn.mu.Lock()
+	err = wsjson.Write(ctx, ws, welcome)
+	conn.mu.Unlock()
+	if err != nil {
 		return
 	}
 	s.hub.add(deviceID, conn)
 	defer s.hub.remove(deviceID, conn)
 	log.Info("device connected", "hostname", d.Hostname, "os", d.OSPretty, "arch", d.Arch, "agent", d.AgentVersion)
 	defer log.Info("device disconnected")
+	s.pushBundle(ctx, conn, true)
 
 	// Heartbeat: ping and record last-seen.
 	go func() {
@@ -168,6 +187,8 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		switch in.Type {
+		case protocol.TypeStatus:
+			s.handleStatus(ctx, deviceID, in.Payload)
 		default:
 			log.Debug("ignoring message", "type", in.Type)
 		}
@@ -180,7 +201,7 @@ func (s *Server) touch(ctx context.Context, id string) {
 	}
 }
 
-func (s *Server) sendError(ctx context.Context, ws *websocket.Conn, code, msg string) {
+func (s *Server) sendError(ctx context.Context, ws *websocket.Conn, code, msg string) { // only before the conn is shared
 	env, _ := protocol.NewEnvelope(protocol.TypeError, protocol.Error{Code: code, Message: msg})
 	_ = wsjson.Write(ctx, ws, env)
 }

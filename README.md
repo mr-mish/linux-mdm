@@ -2,7 +2,7 @@
 
 Declarative device management for Linux laptops, VMs and Raspberry Pis, in the spirit of Jamf Pro and Apple's Declarative Device Management. Admins describe desired state; each device reconciles itself and reports back.
 
-Status: **step 1 of the demo plan** (foundations and enrollment). Devices can enroll, hold a live mTLS WebSocket connection to the server, report OS facts and be revoked. Pushing and applying declarations comes in step 2.
+Status: **steps 1 and 2 of the demo plan**. Devices enroll, hold a live mTLS WebSocket connection, receive signed profiles the moment an admin changes them, enforce them (also offline), and report per-declaration status and inventory. The web console comes in step 3.
 
 ## Components
 
@@ -44,14 +44,32 @@ bin/mdmctl token create --label pi-kitchen
 mdm-agent enroll 'mdm1:...'
 mdm-agent run            # or install packaging/systemd/mdm-agent.service
 
-# 5. Back on the admin side.
+# 5. Push a profile and watch it land.
+bin/mdmctl profile apply -f examples/baseline.yaml
+bin/mdmctl profile assign baseline --all
 bin/mdmctl devices list
+bin/mdmctl devices show dev_...
 bin/mdmctl devices revoke dev_...
 bin/mdmctl audit list
 ```
 
 With Docker: `mdmctl keys init --out deploy/keys`, then
 `MDM_PUBLIC_HOST=<LAN IP> MDM_ADMIN_TOKEN=<random> docker compose -f deploy/docker-compose.yml up -d`.
+
+## Profiles and plugins
+
+A profile is a YAML file of configuration declarations plus an enforcement level: `report` only detects drift, `remediate` also fixes it. See [`examples/baseline.yaml`](examples/baseline.yaml).
+
+| Domain | What it manages | Notes |
+|---|---|---|
+| `security.firewall` | Firewall on, default-deny inbound, allowed ports | ufw on Debian/Ubuntu/Raspberry Pi OS (installed if missing), firewalld on Fedora. Keeps 22/tcp open by default. Rolls back if the server becomes unreachable after a change. |
+| `desktop.screenlock` | GNOME idle delay and screen lock, locked so users can't change them | System dconf database. Devices without GNOME report `unsupported`. |
+| `security.ssh` | Root login, password auth, X11 forwarding, max auth tries | Drop-in `00-linux-mdm.conf`, validated with `sshd -t` before reload; reverted if invalid. |
+| `packages.required` | Packages that must be installed | apt or dnf; per-family extras via `by_family`. |
+
+Each device reports every declaration as `applied`, `drifted`, `failed` or `unsupported` (with a reason), plus inventory items (OS, kernel, arch, firewall, SSH, GNOME) whenever they change and as a full snapshot daily. Two profiles that configure the same domain for the same device are rejected at assignment time.
+
+Changes reach devices immediately: the server publishes over Postgres `LISTEN/NOTIFY`, so it works with several server nodes. Bundles are signed; the agent rejects anything not signed by a key the tenant root certified, and any declaration that goes back to an older version.
 
 ## Building for the fleet
 
@@ -64,16 +82,19 @@ make test       # unit + end-to-end tests with the in-memory store
 make test-pg    # same, plus the Postgres store (set MDM_TEST_DATABASE_URL)
 ```
 
-The end-to-end tests run the real server and agent over TLS, including a 10-device mixed-distro, mixed-architecture fleet.
+The end-to-end tests run the real server and agent over TLS: a 10-device mixed-distro, mixed-architecture fleet; push, drift and remediation; offline enforcement; conflict rejection; and (with Postgres) two server nodes fanning out a change.
 
 ## Layout
 
 ```
 cmd/            mdm-server, mdm-agent, mdmctl
 internal/
-  agent/        enrollment and connection loop
+  agent/        enrollment, connection loop, reconcile engine
   declaration/  declaration model, server tokens, per-declaration version checks
   signing/      root/signing key hierarchy and bundle envelopes
+  plugin/       payload plugin interface
+  plugins/      firewall, screenlock, sshd, packages
+  sys/          host abstraction (commands, files) with a fake for tests
   keys/         on-disk key layout used by mdmctl and the server
   pki/          device CA and mTLS certificates
   protocol/     enrollment API and WebSocket messages
@@ -86,6 +107,6 @@ packaging/      systemd unit
 
 ## Not in the demo yet
 
-Deliberately deferred until after the 31 December demo: KMS/HSM for the signing key, Postgres row-level security (all tables are already tenant-scoped), agent self-update, staged rollouts, the scale-test harness, and USB/Snap/Flatpak/browser policies.
+Deliberately deferred until after the 31 December demo: KMS/HSM for the signing key, Postgres row-level security (all tables are already tenant-scoped), activation predicates (assignment is server-side for now), agent self-update, staged rollouts, the scale-test harness, and USB/Snap/Flatpak/browser policies. Removing a declaration stops enforcing it but does not undo what it changed.
 
 See the design spec for the full picture.

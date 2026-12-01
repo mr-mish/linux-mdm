@@ -34,36 +34,52 @@ type env struct {
 	ca     *pki.CA
 	st     store.Store
 	client *http.Client
+	shared *shared
 }
 
-func newEnv(t *testing.T) *env {
-	t.Helper()
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
+// shared is what several server nodes of one deployment have in common.
+type shared struct {
+	tenant string
+	st     store.Store
+	pg     *store.Postgres
+	ca     *pki.CA
+	root   ed25519.PrivateKey
+	signer *signing.Signer
+}
 
-	var st store.Store = store.NewMemory()
+func newShared(t *testing.T) *shared {
+	t.Helper()
+	ctx := context.Background()
+	sh := &shared{st: store.NewMemory()}
 	if url := os.Getenv("MDM_TEST_DATABASE_URL"); url != "" {
 		p, err := store.OpenPostgres(ctx, url)
 		if err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(p.Close)
-		st = p
+		sh.st, sh.pg = p, p
 	}
 	// Each test gets its own tenant so Postgres runs don't collide.
-	tenant := fmt.Sprintf("e2e-%d", time.Now().UnixNano())
-	if err := st.EnsureTenant(ctx, tenant, "E2E"); err != nil {
+	sh.tenant = fmt.Sprintf("e2e-%d", time.Now().UnixNano())
+	if err := sh.st.EnsureTenant(ctx, sh.tenant, "E2E"); err != nil {
 		t.Fatal(err)
 	}
-
-	ca, err := pki.NewCA("test CA", time.Hour)
-	if err != nil {
+	var err error
+	if sh.ca, err = pki.NewCA("test CA", time.Hour); err != nil {
 		t.Fatal(err)
 	}
-	root, _ := signing.GenerateKey()
+	sh.root, _ = signing.GenerateKey()
 	sk, _ := signing.GenerateKey()
-	cert, _ := signing.IssueCert(root, tenant, sk.Public().(ed25519.PublicKey), time.Now().Add(-time.Minute), time.Now().Add(time.Hour))
+	cert, _ := signing.IssueCert(sh.root, sh.tenant, sk.Public().(ed25519.PublicKey), time.Now().Add(-time.Minute), time.Now().Add(time.Hour))
+	sh.signer = &signing.Signer{Key: sk, Cert: cert}
+	return sh
+}
 
+// node starts one server node.
+func (sh *shared) node(t *testing.T, notifier server.Notifier) *env {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -72,22 +88,27 @@ func newEnv(t *testing.T) *env {
 	srv, err := server.New(server.Config{
 		PublicURL:  url,
 		AdminToken: adminToken,
-		Store:      st,
-		CA:         ca,
-		Signer:     &signing.Signer{Key: sk, Cert: cert},
-		RootPublic: root.Public().(ed25519.PublicKey),
-		TenantID:   tenant,
+		Store:      sh.st,
+		CA:         sh.ca,
+		Signer:     sh.signer,
+		RootPublic: sh.root.Public().(ed25519.PublicKey),
+		TenantID:   sh.tenant,
 		Heartbeat:  200 * time.Millisecond,
+		Notifier:   notifier,
 		Logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	go srv.Serve(ctx, ln)
-
 	pool := x509.NewCertPool()
-	pool.AddCert(ca.Cert)
-	return &env{url: url, ca: ca, st: st, client: &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool}}}}
+	pool.AddCert(sh.ca.Cert)
+	return &env{url: url, ca: sh.ca, st: sh.st, shared: sh, client: &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool}}}}
+}
+
+func newEnv(t *testing.T) *env {
+	t.Helper()
+	return newShared(t).node(t, nil)
 }
 
 func (e *env) admin(t *testing.T, method, path string, body any, out any) int {

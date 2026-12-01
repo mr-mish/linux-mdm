@@ -64,8 +64,10 @@ func main() {
 		var id *agent.Identity
 		id, err = agent.LoadIdentity(*stateDir)
 		if err == nil {
-			a := &agent.Agent{ID: id, Info: osinfo.Collect, Log: log}
-			err = a.Run(ctx)
+			var a *agent.Agent
+			if a, err = agent.NewDefault(id, *stateDir, log); err == nil {
+				err = a.Run(ctx)
+			}
 		}
 	case "status":
 		var e agent.Enrollment

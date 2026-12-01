@@ -34,7 +34,13 @@ key management (offline):
 server admin (uses MDM_SERVER, MDM_ADMIN_TOKEN, MDM_CA_FILE):
   token create [--label NAME] [--ttl-hours 24]   print an enrollment string
   devices list
+  devices show DEVICE_ID                         declarations and inventory
   devices revoke DEVICE_ID
+  profile apply -f FILE.yaml                     create or update a profile
+  profile assign NAME (--all | --device ID ...)  set who gets a profile
+  profile unassign NAME
+  profile list
+  profile delete NAME
   audit list
 `
 
@@ -63,6 +69,29 @@ func main() {
 			die("usage: mdmctl devices revoke DEVICE_ID")
 		}
 		devicesRevoke(args[0])
+	case "devices show":
+		if len(args) != 1 {
+			die("usage: mdmctl devices show DEVICE_ID")
+		}
+		devicesShow(args[0])
+	case "profile apply":
+		profileApply(args)
+	case "profile assign":
+		profileAssign(args)
+	case "profile unassign":
+		if len(args) != 1 {
+			die("usage: mdmctl profile unassign NAME")
+		}
+		call("PUT", "/v1/admin/profiles/"+args[0]+"/assignments", server.AssignRequest{Targets: []string{}}, nil)
+		fmt.Printf("Profile %s is no longer assigned to any device.\n", args[0])
+	case "profile list":
+		profileList()
+	case "profile delete":
+		if len(args) != 1 {
+			die("usage: mdmctl profile delete NAME")
+		}
+		call("DELETE", "/v1/admin/profiles/"+args[0], nil, nil)
+		fmt.Printf("Deleted profile %s.\n", args[0])
 	case "audit list":
 		auditList()
 	default:

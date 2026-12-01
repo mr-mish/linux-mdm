@@ -67,3 +67,28 @@ func Collect() protocol.DeviceInfo {
 		MachineID:    readTrim("/etc/machine-id"),
 	}
 }
+
+// Family returns "debian" or "fedora" for the distro families linux-mdm
+// supports, or "" if unknown.
+func Family(rel map[string]string) string {
+	ids := strings.Fields(rel["ID"] + " " + rel["ID_LIKE"])
+	for _, id := range ids {
+		switch id {
+		case "debian", "ubuntu", "raspbian":
+			return "debian"
+		case "fedora", "rhel", "centos":
+			return "fedora"
+		}
+	}
+	return ""
+}
+
+// ReadOSReleaseAt parses os-release from an explicit path.
+func ReadOSReleaseAt(path string) map[string]string {
+	f, err := os.Open(path)
+	if err != nil {
+		return map[string]string{}
+	}
+	defer f.Close()
+	return ParseOSRelease(f)
+}

@@ -70,6 +70,7 @@ func run(log *slog.Logger, listen, publicURL, dbURL, dataDir, keysDir, adminToke
 	}
 
 	var st store.Store
+	var notifier server.Notifier
 	if dbURL == "" {
 		log.Warn("no --database-url set; using an in-memory store, all data is lost on restart")
 		st = store.NewMemory()
@@ -79,6 +80,7 @@ func run(log *slog.Logger, listen, publicURL, dbURL, dataDir, keysDir, adminToke
 			return err
 		}
 		st = p
+		notifier = &server.PGNotifier{Pool: p.Pool, Log: log}
 	}
 	defer st.Close()
 	if err := st.EnsureTenant(ctx, k.Root.TenantID, k.Root.TenantID); err != nil {
@@ -100,6 +102,7 @@ func run(log *slog.Logger, listen, publicURL, dbURL, dataDir, keysDir, adminToke
 		Signer:     k.Signer,
 		RootPublic: k.Root.PublicKey,
 		TenantID:   k.Root.TenantID,
+		Notifier:   notifier,
 		Logger:     log,
 	})
 	if err != nil {

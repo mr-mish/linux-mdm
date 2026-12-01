@@ -11,6 +11,7 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"net/url"
+	"slices"
 	"time"
 
 	"github.com/coder/websocket"
@@ -30,6 +31,8 @@ type Agent struct {
 	// Connected, if set, is called after each successful handshake.
 	Connected  func(protocol.Welcome)
 	MaxBackoff time.Duration
+	// Engine, if set, receives bundles and supplies status reports.
+	Engine *Engine
 }
 
 func (a *Agent) tlsConfig() (*tls.Config, error) {
@@ -55,6 +58,9 @@ func (a *Agent) Run(ctx context.Context) error {
 	}
 	if a.MaxBackoff == 0 {
 		a.MaxBackoff = time.Minute
+	}
+	if a.Engine != nil {
+		go a.Engine.Run(ctx)
 	}
 	backoff := time.Second
 	for {
@@ -106,7 +112,7 @@ func (a *Agent) session(ctx context.Context) (bool, error) {
 	hello, _ := protocol.NewEnvelope(protocol.TypeHello, protocol.Hello{
 		ProtocolVersion: protocol.Version,
 		Device:          a.Info(),
-		Capabilities:    []string{},
+		Capabilities:    a.capabilities(),
 	})
 	if err := wsjson.Write(ctx, ws, hello); err != nil {
 		return false, err
@@ -128,21 +134,90 @@ func (a *Agent) session(ctx context.Context) (bool, error) {
 		a.Connected(w)
 	}
 
-	for {
-		var in protocol.Envelope
-		if err := wsjson.Read(ctx, ws, &in); err != nil {
-			if websocket.CloseStatus(err) == websocket.StatusPolicyViolation {
-				return true, fmt.Errorf("server closed connection: %w", err)
+	if a.Engine != nil {
+		a.Engine.Connected()
+	}
+
+	type inbound struct {
+		env protocol.Envelope
+		err error
+	}
+	in := make(chan inbound)
+	sctx, cancel2 := context.WithCancel(ctx)
+	defer cancel2()
+	go func() {
+		for {
+			var env protocol.Envelope
+			err := wsjson.Read(sctx, ws, &env)
+			select {
+			case in <- inbound{env, err}:
+			case <-sctx.Done():
+				return
 			}
-			return true, err
+			if err != nil {
+				return
+			}
 		}
-		switch in.Type {
-		case protocol.TypeError:
-			var pe protocol.Error
-			_ = json.Unmarshal(in.Payload, &pe)
-			a.Log.Error("server error", "code", pe.Code, "message", pe.Message)
-		default:
-			a.Log.Debug("ignoring message", "type", in.Type)
+	}()
+	var ready <-chan struct{}
+	if a.Engine != nil {
+		ready = a.Engine.Ready()
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return true, ctx.Err()
+		case <-ready:
+			if rep := a.Engine.TakeReport(); rep != nil {
+				env, _ := protocol.NewEnvelope(protocol.TypeStatus, rep)
+				wctx, wc := context.WithTimeout(ctx, 15*time.Second)
+				err := wsjson.Write(wctx, ws, env)
+				wc()
+				if err != nil {
+					// Resend everything once reconnected.
+					a.Engine.Connected()
+					return true, err
+				}
+			}
+		case m := <-in:
+			if m.err != nil {
+				if websocket.CloseStatus(m.err) == websocket.StatusPolicyViolation {
+					return true, fmt.Errorf("server closed connection: %w", m.err)
+				}
+				return true, m.err
+			}
+			a.handle(m.env)
 		}
 	}
+}
+
+func (a *Agent) handle(in protocol.Envelope) {
+	switch in.Type {
+	case protocol.TypeBundle:
+		if a.Engine == nil {
+			return
+		}
+		if err := a.Engine.Accept(in.Payload); err != nil {
+			a.Log.Error("rejected bundle from server; keeping last good state", "err", err)
+			return
+		}
+		a.Log.Info("accepted new bundle")
+	case protocol.TypeError:
+		var pe protocol.Error
+		_ = json.Unmarshal(in.Payload, &pe)
+		a.Log.Error("server error", "code", pe.Code, "message", pe.Message)
+	default:
+		a.Log.Debug("ignoring message", "type", in.Type)
+	}
+}
+
+func (a *Agent) capabilities() []string {
+	caps := []string{}
+	if a.Engine != nil {
+		for d := range a.Engine.Plugins {
+			caps = append(caps, d)
+		}
+		slices.Sort(caps)
+	}
+	return caps
 }

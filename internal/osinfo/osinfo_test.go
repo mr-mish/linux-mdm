@@ -25,3 +25,13 @@ func TestCollectFillsArch(t *testing.T) {
 		t.Fatal("arch empty")
 	}
 }
+
+func TestFamily(t *testing.T) {
+	cases := map[string]string{"ubuntu|debian": "debian", "raspbian|debian": "debian", "debian|": "debian", "fedora|": "fedora", "rocky|rhel centos fedora": "fedora", "arch|": ""}
+	for in, want := range cases {
+		id, like, _ := strings.Cut(in, "|")
+		if got := Family(map[string]string{"ID": id, "ID_LIKE": like}); got != want {
+			t.Errorf("%s: got %q want %q", in, got, want)
+		}
+	}
+}

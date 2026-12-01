@@ -44,6 +44,16 @@ func TestServerTokenChangesWithContentNotWhitespace(t *testing.T) {
 	if ta != tb {
 		t.Fatal("whitespace changed server token")
 	}
+	// Key order must not matter (Postgres jsonb reorders keys).
+	a.Payload = json.RawMessage(`{"settings":{"enabled":true,"allow":["22/tcp"],"default_incoming":"deny"},"domain":"security.firewall"}`)
+	b.Payload = json.RawMessage(`{"domain": "security.firewall", "settings": {"allow": ["22/tcp"], "enabled": true, "default_incoming": "deny"}}`)
+	ta, _ = a.ComputeServerToken()
+	tb, _ = b.ComputeServerToken()
+	if ta != tb {
+		t.Fatal("key order changed server token")
+	}
+	a = valid()
+	ta, _ = a.ComputeServerToken()
 	b.Payload = json.RawMessage(`{"enabled": false}`)
 	tb, _ = b.ComputeServerToken()
 	if ta == tb {

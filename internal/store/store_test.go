@@ -88,7 +88,10 @@ func testStore(t *testing.T, s Store) {
 	}
 }
 
-func TestMemory(t *testing.T) { testStore(t, NewMemory()) }
+func TestMemory(t *testing.T) {
+	testStore(t, NewMemory())
+	testProfiles(t, NewMemory())
+}
 
 func TestPostgres(t *testing.T) {
 	url := os.Getenv("MDM_TEST_DATABASE_URL")
@@ -108,6 +111,7 @@ func TestPostgres(t *testing.T) {
 	}
 	p2.Close()
 	testStore(t, p)
+	testProfiles(t, p)
 
 	// The audit log is append-only.
 	if _, err := p.Pool.Exec(ctx, `DELETE FROM audit_log`); err == nil {

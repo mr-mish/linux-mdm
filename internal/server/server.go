@@ -44,6 +44,10 @@ type Config struct {
 	RootPublic ed25519.PublicKey
 	TenantID   string
 
+	// Notifier fans out "desired state changed" across gateway nodes.
+	// Defaults to a LocalNotifier (single node).
+	Notifier Notifier
+
 	DeviceCertValidity time.Duration
 	Heartbeat          time.Duration
 	Logger             *slog.Logger
@@ -77,6 +81,9 @@ func New(cfg Config) (*Server, error) {
 	}
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
+	}
+	if cfg.Notifier == nil {
+		cfg.Notifier = &LocalNotifier{}
 	}
 	if err := cfg.Signer.Cert.Verify(cfg.RootPublic, cfg.TenantID, time.Now()); err != nil {
 		return nil, fmt.Errorf("signing certificate does not verify against the root key: %w", err)
@@ -118,6 +125,7 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 		ReadHeaderTimeout: 10 * time.Second,
 		ErrorLog:          slog.NewLogLogger(s.log.Handler(), slog.LevelDebug),
 	}
+	s.cfg.Notifier.Subscribe(ctx, s.onChange)
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(tls.NewListener(ln, s.tlsCfg)) }()
 	select {
@@ -141,6 +149,12 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /v1/admin/devices", s.admin(s.handleListDevices))
 	m.HandleFunc("GET /v1/admin/devices/{id}", s.admin(s.handleGetDevice))
 	m.HandleFunc("POST /v1/admin/devices/{id}/revoke", s.admin(s.handleRevokeDevice))
+	m.HandleFunc("GET /v1/admin/devices/{id}/status", s.admin(s.handleDeviceStatus))
+	m.HandleFunc("GET /v1/admin/profiles", s.admin(s.handleListProfiles))
+	m.HandleFunc("GET /v1/admin/profiles/{name}", s.admin(s.handleGetProfile))
+	m.HandleFunc("PUT /v1/admin/profiles/{name}", s.admin(s.handlePutProfile))
+	m.HandleFunc("DELETE /v1/admin/profiles/{name}", s.admin(s.handleDeleteProfile))
+	m.HandleFunc("PUT /v1/admin/profiles/{name}/assignments", s.admin(s.handleAssign))
 	m.HandleFunc("GET /v1/admin/audit", s.admin(s.handleAudit))
 	s.mux = m
 }

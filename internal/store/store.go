@@ -68,6 +68,23 @@ type Store interface {
 	TouchDevice(ctx context.Context, id string, at time.Time) error
 	RevokeDevice(ctx context.Context, id string, at time.Time) error
 
+	// PutProfile creates or replaces a profile's declarations and
+	// enforcement level. It fills in Version and ServerToken on each
+	// declaration. Assignments are left unchanged.
+	PutProfile(ctx context.Context, tenantID string, p *Profile) error
+	GetProfile(ctx context.Context, tenantID, name string) (*Profile, error)
+	ListProfiles(ctx context.Context, tenantID string) ([]Profile, error)
+	DeleteProfile(ctx context.Context, tenantID, name string) error
+	// SetAssignments replaces a profile's targets (device IDs or AssignAll).
+	SetAssignments(ctx context.Context, tenantID, profile string, targets []string) error
+	// DeviceDeclarations returns every declaration assigned to a device.
+	DeviceDeclarations(ctx context.Context, tenantID, deviceID string) ([]AssignedDeclaration, error)
+
+	PutDeclarationStatus(ctx context.Context, deviceID string, st []DeclarationStatus) error
+	ListDeclarationStatus(ctx context.Context, deviceID string) ([]DeclarationStatus, error)
+	PutStatusItems(ctx context.Context, deviceID string, items []StatusItem) error
+	ListStatusItems(ctx context.Context, deviceID string) ([]StatusItem, error)
+
 	AppendAudit(ctx context.Context, e AuditEntry) error
 	ListAudit(ctx context.Context, tenantID string, limit int) ([]AuditEntry, error)
 

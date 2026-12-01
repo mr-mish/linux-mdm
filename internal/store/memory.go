@@ -22,6 +22,7 @@ type Memory struct {
 	devices map[string]*Device
 	audit   []AuditEntry
 	now     func() time.Time
+	x       *memState
 }
 
 // NewMemory returns an empty in-memory store.
