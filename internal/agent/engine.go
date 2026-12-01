@@ -50,6 +50,10 @@ type Engine struct {
 
 	kick  chan struct{}
 	ready chan struct{}
+
+	// runMu serialises reconciles with Retire; stopped ends enforcement.
+	runMu   sync.Mutex
+	stopped bool
 }
 
 // NewEngine creates an engine and loads any stored bundle.
@@ -196,6 +200,11 @@ func (e *Engine) Run(ctx context.Context) {
 // Reconcile checks every declaration, remediates drift where the profile
 // says so, and queues a status report.
 func (e *Engine) Reconcile(ctx context.Context) {
+	e.runMu.Lock()
+	defer e.runMu.Unlock()
+	if e.stopped {
+		return
+	}
 	e.mu.Lock()
 	b := e.bundle
 	e.mu.Unlock()
@@ -331,4 +340,31 @@ func (e *Engine) Current() *protocol.Bundle {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.bundle
+}
+
+// Retire stops enforcement for good and asks every plugin that can to
+// remove its managed configuration. It returns the plugins that failed.
+func (e *Engine) Retire(ctx context.Context) []string {
+	e.runMu.Lock()
+	defer e.runMu.Unlock()
+	e.stopped = true
+	names := make([]string, 0, len(e.Plugins))
+	for n := range e.Plugins {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	var failed []string
+	for _, n := range names {
+		r, ok := e.Plugins[n].(plugin.Remover)
+		if !ok {
+			continue
+		}
+		if res := r.Remove(ctx); res.State != plugin.OK {
+			e.Log.Error("could not remove managed configuration", "domain", n, "reason", res.Reason)
+			failed = append(failed, n+": "+res.Reason)
+		} else {
+			e.Log.Info("removed managed configuration", "domain", n)
+		}
+	}
+	return failed
 }

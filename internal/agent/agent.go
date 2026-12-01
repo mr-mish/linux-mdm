@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/coder/websocket"
@@ -33,6 +34,12 @@ type Agent struct {
 	MaxBackoff time.Duration
 	// Engine, if set, receives bundles and supplies status reports.
 	Engine *Engine
+	// Dir is the state directory. Remote actions need it.
+	Dir string
+	// Lock locks every desktop session (remote "lock" action).
+	Lock func(context.Context) error
+
+	idMu sync.RWMutex // guards ID.TLSCert, replaced by re-enrollment
 }
 
 func (a *Agent) tlsConfig() (*tls.Config, error) {
@@ -46,7 +53,7 @@ func (a *Agent) tlsConfig() (*tls.Config, error) {
 		MinVersion:   tls.VersionTLS12,
 		RootCAs:      pool,
 		ServerName:   u.Hostname(),
-		Certificates: []tls.Certificate{a.ID.TLSCert},
+		Certificates: []tls.Certificate{a.cert()},
 	}, nil
 }
 
@@ -59,6 +66,8 @@ func (a *Agent) Run(ctx context.Context) error {
 	if a.MaxBackoff == 0 {
 		a.MaxBackoff = time.Minute
 	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	if a.Engine != nil {
 		go a.Engine.Run(ctx)
 	}
@@ -68,8 +77,13 @@ func (a *Agent) Run(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return nil
 		}
-		if errors.Is(err, ErrRevoked) {
+		if errors.Is(err, ErrRevoked) || errors.Is(err, ErrRetired) {
 			return err
+		}
+		if errors.Is(err, errReconnect) {
+			a.Log.Info("reconnecting", "reason", err)
+			backoff = time.Second
+			continue
 		}
 		if connected {
 			backoff = time.Second
@@ -186,22 +200,27 @@ func (a *Agent) session(ctx context.Context) (bool, error) {
 				}
 				return true, m.err
 			}
-			a.handle(m.env)
+			if err := a.handle(ctx, ws, m.env); err != nil {
+				return true, err
+			}
 		}
 	}
 }
 
-func (a *Agent) handle(in protocol.Envelope) {
+// handle processes one message. A non-nil error ends the session.
+func (a *Agent) handle(ctx context.Context, ws *websocket.Conn, in protocol.Envelope) error {
 	switch in.Type {
 	case protocol.TypeBundle:
 		if a.Engine == nil {
-			return
+			return nil
 		}
 		if err := a.Engine.Accept(in.Payload); err != nil {
 			a.Log.Error("rejected bundle from server; keeping last good state", "err", err)
-			return
+			return nil
 		}
 		a.Log.Info("accepted new bundle")
+	case protocol.TypeCommand:
+		return a.handleCommand(ctx, ws, in.Payload)
 	case protocol.TypeError:
 		var pe protocol.Error
 		_ = json.Unmarshal(in.Payload, &pe)
@@ -209,6 +228,18 @@ func (a *Agent) handle(in protocol.Envelope) {
 	default:
 		a.Log.Debug("ignoring message", "type", in.Type)
 	}
+	return nil
+}
+
+// send writes one message to the server.
+func send(ctx context.Context, ws *websocket.Conn, typ string, v any) error {
+	env, err := protocol.NewEnvelope(typ, v)
+	if err != nil {
+		return err
+	}
+	wctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	return wsjson.Write(wctx, ws, env)
 }
 
 func (a *Agent) capabilities() []string {

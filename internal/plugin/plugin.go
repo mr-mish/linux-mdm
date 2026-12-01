@@ -80,3 +80,10 @@ func Decode(settings json.RawMessage, v any) error {
 	}
 	return nil
 }
+
+// Remover is implemented by plugins that can take their managed
+// configuration off the host when a device is retired. Plugins that only
+// toggle system state (firewall, packages) leave the host as it is.
+type Remover interface {
+	Remove(ctx context.Context) Result
+}

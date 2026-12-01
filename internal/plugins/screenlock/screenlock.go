@@ -186,3 +186,24 @@ func (p *Plugin) Apply(ctx context.Context, raw json.RawMessage) plugin.Result {
 func (p *Plugin) StatusItems(context.Context) map[string]any {
 	return map[string]any{"desktop.gnome": p.gnome()}
 }
+
+// Remove deletes the managed dconf key file and locks and rebuilds the
+// database, so the user's own settings apply again. The dconf profile is
+// left in place because other tools rely on the system database too.
+func (p *Plugin) Remove(ctx context.Context) plugin.Result {
+	removed := false
+	for _, f := range []string{keyfilePath, locksPath} {
+		err := os.Remove(p.Host.Path(f))
+		if err == nil {
+			removed = true
+		} else if !os.IsNotExist(err) {
+			return plugin.Fail("remove %s: %v", f, err)
+		}
+	}
+	if removed && p.Host.Has("dconf") {
+		if _, err := p.Host.Run(ctx, nil, "dconf", "update"); err != nil {
+			return plugin.Fail("dconf update: %v", err)
+		}
+	}
+	return plugin.Ok()
+}

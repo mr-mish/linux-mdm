@@ -36,6 +36,8 @@ server admin (uses MDM_SERVER, MDM_ADMIN_TOKEN, MDM_CA_FILE):
   devices list
   devices show DEVICE_ID                         declarations and inventory
   devices revoke DEVICE_ID
+  devices action DEVICE_ID lock|reenroll|retire  queue a remote action [--wait]
+  devices commands DEVICE_ID                     remote actions and their results
   profile apply -f FILE.yaml                     create or update a profile
   profile assign NAME (--all | --device ID ...)  set who gets a profile
   profile unassign NAME
@@ -69,6 +71,13 @@ func main() {
 			die("usage: mdmctl devices revoke DEVICE_ID")
 		}
 		devicesRevoke(args[0])
+	case "devices action":
+		devicesAction(args)
+	case "devices commands":
+		if len(args) != 1 {
+			die("usage: mdmctl devices commands DEVICE_ID")
+		}
+		devicesCommands(args[0])
 	case "devices show":
 		if len(args) != 1 {
 			die("usage: mdmctl devices show DEVICE_ID")
@@ -221,6 +230,9 @@ func devicesList() {
 		if d.RevokedAt != nil {
 			state = "revoked"
 		}
+		if d.RetiredAt != nil {
+			state = "retired"
+		}
 		seen := "never"
 		if d.LastSeenAt != nil {
 			seen = time.Since(*d.LastSeenAt).Round(time.Second).String() + " ago"
@@ -233,6 +245,55 @@ func devicesList() {
 func devicesRevoke(id string) {
 	call("POST", "/v1/admin/devices/"+id+"/revoke", nil, nil)
 	fmt.Printf("Revoked %s.\n", id)
+}
+
+func devicesAction(args []string) {
+	wait := false
+	var pos []string
+	for _, a := range args {
+		if a == "--wait" {
+			wait = true
+		} else {
+			pos = append(pos, a)
+		}
+	}
+	if len(pos) != 2 {
+		die("usage: mdmctl devices action DEVICE_ID lock|reenroll|retire [--wait]")
+	}
+	id, action := pos[0], pos[1]
+	var c store.Command
+	call("POST", "/v1/admin/devices/"+id+"/actions", server.ActionRequest{Action: action}, &c)
+	fmt.Printf("Queued %s for %s as %s (%s).\n", action, id, c.ID, c.State)
+	if !wait {
+		return
+	}
+	deadline := time.Now().Add(2 * time.Minute)
+	for time.Now().Before(deadline) {
+		var cs []store.Command
+		call("GET", "/v1/admin/devices/"+id+"/commands", nil, &cs)
+		for _, x := range cs {
+			if x.ID == c.ID && !x.Open() {
+				fmt.Printf("%s: %s %s\n", x.ID, x.State, x.Detail)
+				if x.State != store.CmdSucceeded {
+					os.Exit(1)
+				}
+				return
+			}
+		}
+		time.Sleep(time.Second)
+	}
+	die("%s is still waiting for the device (it is delivered when the device connects)", c.ID)
+}
+
+func devicesCommands(id string) {
+	var cs []store.Command
+	call("GET", "/v1/admin/devices/"+id+"/commands", nil, &cs)
+	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(w, "COMMAND\tACTION\tSTATE\tCREATED\tDETAIL")
+	for _, c := range cs {
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", c.ID, c.Action, c.State, c.CreatedAt.Local().Format("2006-01-02 15:04:05"), c.Detail)
+	}
+	w.Flush()
 }
 
 func auditList() {

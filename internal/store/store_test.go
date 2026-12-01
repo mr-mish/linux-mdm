@@ -91,6 +91,7 @@ func testStore(t *testing.T, s Store) {
 func TestMemory(t *testing.T) {
 	testStore(t, NewMemory())
 	testProfiles(t, NewMemory())
+	testCommands(t, NewMemory())
 }
 
 func TestPostgres(t *testing.T) {
@@ -112,6 +113,7 @@ func TestPostgres(t *testing.T) {
 	p2.Close()
 	testStore(t, p)
 	testProfiles(t, p)
+	testCommands(t, p)
 
 	// The audit log is append-only.
 	if _, err := p.Pool.Exec(ctx, `DELETE FROM audit_log`); err == nil {

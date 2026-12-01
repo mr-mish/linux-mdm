@@ -170,3 +170,37 @@ type StatusReport struct {
 	Declarations []DeclarationStatus        `json:"declarations,omitempty"`
 	Items        map[string]json.RawMessage `json:"items,omitempty"`
 }
+
+// Remote action messages.
+const (
+	TypeCommand       = "command"        // server -> agent: signing.Envelope wrapping a Command
+	TypeCommandResult = "command_result" // agent -> server: CommandResult
+)
+
+// Command is a signed remote action for one device.
+type Command struct {
+	ID       string `json:"id"`
+	TenantID string `json:"tenant_id"`
+	DeviceID string `json:"device_id"`
+	Action   string `json:"action"` // lock, reenroll, retire
+	IssuedAt int64  `json:"issued_at"`
+}
+
+// CommandResult reports how a command went.
+type CommandResult struct {
+	ID     string `json:"id"`
+	State  string `json:"state"` // succeeded or failed
+	Detail string `json:"detail,omitempty"`
+}
+
+// RenewRequest is POSTed to /v1/renew over mTLS to re-enroll: the device
+// gets a new certificate for a new key, and the old one stops working.
+type RenewRequest struct {
+	CommandID string `json:"command_id"`
+	CSR       []byte `json:"csr"`
+}
+
+// RenewResponse carries the new device certificate (PEM).
+type RenewResponse struct {
+	Certificate []byte `json:"certificate"`
+}

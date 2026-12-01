@@ -35,6 +35,7 @@ type Device struct {
 	EnrolledAt   time.Time  `json:"enrolled_at"`
 	LastSeenAt   *time.Time `json:"last_seen_at,omitempty"`
 	RevokedAt    *time.Time `json:"revoked_at,omitempty"`
+	RetiredAt    *time.Time `json:"retired_at,omitempty"`
 }
 
 // AuditEntry is one row of the audit log.
@@ -84,6 +85,15 @@ type Store interface {
 	ListDeclarationStatus(ctx context.Context, deviceID string) ([]DeclarationStatus, error)
 	PutStatusItems(ctx context.Context, deviceID string, items []StatusItem) error
 	ListStatusItems(ctx context.Context, deviceID string) ([]StatusItem, error)
+
+	CreateCommand(ctx context.Context, c *Command) error
+	GetCommand(ctx context.Context, id string) (*Command, error)
+	ListCommands(ctx context.Context, deviceID string, openOnly bool) ([]Command, error)
+	UpdateCommand(ctx context.Context, id, state, detail string) error
+	// SetDeviceCert records a device's new certificate after re-enrollment.
+	SetDeviceCert(ctx context.Context, id, serial string) error
+	// RetireDevice marks a device retired and revoked.
+	RetireDevice(ctx context.Context, id string, at time.Time) error
 
 	AppendAudit(ctx context.Context, e AuditEntry) error
 	ListAudit(ctx context.Context, tenantID string, limit int) ([]AuditEntry, error)

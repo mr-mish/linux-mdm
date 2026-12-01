@@ -62,6 +62,12 @@ func (h *hub) remove(id string, c *deviceConn) {
 	}
 }
 
+func (h *hub) get(id string) *deviceConn {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.conns[id]
+}
+
 func (h *hub) online(id string) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -80,6 +86,21 @@ func (h *hub) disconnect(id string) {
 	}
 }
 
+// drop closes c if it is still the device's current connection, so a
+// newer connection made in the meantime survives.
+func (h *hub) drop(id string, c *deviceConn, reason string) {
+	if c == nil {
+		return
+	}
+	h.mu.Lock()
+	if h.conns[id] == c {
+		delete(h.conns, id)
+	}
+	h.mu.Unlock()
+	c.ws.Close(websocket.StatusPolicyViolation, reason)
+	c.cancel()
+}
+
 func (h *hub) closeAll() {
 	h.mu.Lock()
 	conns := h.conns
@@ -91,25 +112,35 @@ func (h *hub) closeAll() {
 	}
 }
 
-func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
+// authDevice checks the client certificate on a device request and
+// returns the device, or writes an error response and returns nil.
+func (s *Server) authDevice(w http.ResponseWriter, r *http.Request) *store.Device {
 	cert, ok := deviceFromTLS(r)
 	if !ok {
 		writeErr(w, http.StatusUnauthorized, "client_cert_required", "a device certificate is required")
-		return
+		return nil
 	}
-	deviceID := cert.Subject.CommonName
-	d, err := s.cfg.Store.GetDevice(r.Context(), deviceID)
+	d, err := s.cfg.Store.GetDevice(r.Context(), cert.Subject.CommonName)
 	switch {
 	case err != nil:
 		writeErr(w, http.StatusForbidden, "unknown_device", "device not enrolled")
-		return
+		return nil
 	case d.RevokedAt != nil:
 		writeErr(w, http.StatusForbidden, "revoked", "device has been revoked")
-		return
+		return nil
 	case d.CertSerial != cert.SerialNumber.Text(16):
 		writeErr(w, http.StatusForbidden, "stale_certificate", "certificate has been superseded")
+		return nil
+	}
+	return d
+}
+
+func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
+	d := s.authDevice(w, r)
+	if d == nil {
 		return
 	}
+	deviceID := d.ID
 
 	ws, err := websocket.Accept(w, r, nil)
 	if err != nil {
@@ -159,6 +190,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	log.Info("device connected", "hostname", d.Hostname, "os", d.OSPretty, "arch", d.Arch, "agent", d.AgentVersion)
 	defer log.Info("device disconnected")
 	s.pushBundle(ctx, conn, true)
+	s.deliverCommands(ctx, conn)
 
 	// Heartbeat: ping and record last-seen.
 	go func() {
@@ -189,6 +221,8 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 		switch in.Type {
 		case protocol.TypeStatus:
 			s.handleStatus(ctx, deviceID, in.Payload)
+		case protocol.TypeCommandResult:
+			s.handleCommandResult(ctx, d, in.Payload)
 		default:
 			log.Debug("ignoring message", "type", in.Type)
 		}

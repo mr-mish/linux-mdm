@@ -1,0 +1,181 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"time"
+
+	"github.com/coder/websocket/wsjson"
+
+	"github.com/mr-mish/linux-mdm/internal/pki"
+	"github.com/mr-mish/linux-mdm/internal/protocol"
+	"github.com/mr-mish/linux-mdm/internal/store"
+)
+
+// ActionRequest is the body of POST /v1/admin/devices/{id}/actions.
+type ActionRequest struct {
+	Action string `json:"action"` // lock, reenroll, retire
+}
+
+func (s *Server) handleCreateAction(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	d, err := s.cfg.Store.GetDevice(ctx, r.PathValue("id"))
+	if err != nil || d.TenantID != s.cfg.TenantID {
+		writeErr(w, http.StatusNotFound, "not_found", "device not found")
+		return
+	}
+	var req ActionRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad_request", "invalid JSON body")
+		return
+	}
+	switch req.Action {
+	case store.ActionLock, store.ActionReenroll, store.ActionRetire:
+	default:
+		writeErr(w, http.StatusBadRequest, "bad_request", "action must be lock, reenroll or retire")
+		return
+	}
+	if d.RevokedAt != nil {
+		writeErr(w, http.StatusConflict, "revoked", "device is revoked or retired")
+		return
+	}
+	c := &store.Command{ID: "cmd_" + randomHex(10), TenantID: d.TenantID, DeviceID: d.ID, Action: req.Action}
+	if err := s.cfg.Store.CreateCommand(ctx, c); err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal", "could not queue action")
+		return
+	}
+	s.audit(ctx, "admin", "device.action."+req.Action, d.ID, map[string]string{"command": c.ID})
+	if conn := s.hub.get(d.ID); conn != nil {
+		s.sendCommand(context.Background(), conn, c)
+		c, _ = s.cfg.Store.GetCommand(ctx, c.ID)
+	}
+	writeJSON(w, http.StatusAccepted, c)
+}
+
+func (s *Server) handleListCommands(w http.ResponseWriter, r *http.Request) {
+	d, err := s.cfg.Store.GetDevice(r.Context(), r.PathValue("id"))
+	if err != nil || d.TenantID != s.cfg.TenantID {
+		writeErr(w, http.StatusNotFound, "not_found", "device not found")
+		return
+	}
+	cs, err := s.cfg.Store.ListCommands(r.Context(), d.ID, false)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal", "list failed")
+		return
+	}
+	if cs == nil {
+		cs = []store.Command{}
+	}
+	writeJSON(w, http.StatusOK, cs)
+}
+
+// sendCommand signs and writes one command, then marks it sent.
+func (s *Server) sendCommand(ctx context.Context, conn *deviceConn, c *store.Command) {
+	payload, _ := json.Marshal(protocol.Command{ID: c.ID, TenantID: c.TenantID, DeviceID: c.DeviceID, Action: c.Action, IssuedAt: time.Now().Unix()})
+	env, err := protocol.NewEnvelope(protocol.TypeCommand, s.cfg.Signer.Sign(payload))
+	if err != nil {
+		return
+	}
+	conn.mu.Lock()
+	wctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	err = wsjson.Write(wctx, conn.ws, env)
+	cancel()
+	conn.mu.Unlock()
+	if err != nil {
+		s.log.Warn("send command", "device", c.DeviceID, "command", c.ID, "err", err)
+		return
+	}
+	if c.State == store.CmdPending {
+		_ = s.cfg.Store.UpdateCommand(ctx, c.ID, store.CmdSent, "")
+	}
+	s.log.Info("sent command", "device", c.DeviceID, "command", c.ID, "action", c.Action)
+}
+
+// deliverCommands sends every open command to a device that just
+// connected. Commands already sent are sent again; the agent ignores IDs
+// it has already run.
+func (s *Server) deliverCommands(ctx context.Context, conn *deviceConn) {
+	cs, err := s.cfg.Store.ListCommands(ctx, conn.deviceID, true)
+	if err != nil {
+		s.log.Error("list commands", "device", conn.deviceID, "err", err)
+		return
+	}
+	for i := range cs {
+		s.sendCommand(ctx, conn, &cs[i])
+	}
+}
+
+func (s *Server) handleCommandResult(ctx context.Context, d *store.Device, raw json.RawMessage) {
+	var res protocol.CommandResult
+	if err := json.Unmarshal(raw, &res); err != nil {
+		return
+	}
+	c, err := s.cfg.Store.GetCommand(ctx, res.ID)
+	if err != nil || c.DeviceID != d.ID || !c.Open() {
+		return
+	}
+	state := store.CmdFailed
+	if res.State == store.CmdSucceeded {
+		state = store.CmdSucceeded
+	}
+	// Re-enrollment only succeeds through /v1/renew; a result just records failure.
+	if c.Action == store.ActionReenroll && state == store.CmdSucceeded {
+		return
+	}
+	retired := c.Action == store.ActionRetire && state == store.CmdSucceeded
+	if retired {
+		// Before the command shows as done, so the device is never seen
+		// as retired-but-active.
+		if err := s.cfg.Store.RetireDevice(ctx, d.ID, time.Now()); err != nil {
+			s.log.Error("retire device", "device", d.ID, "err", err)
+		}
+	}
+	if err := s.cfg.Store.UpdateCommand(ctx, c.ID, state, res.Detail); err != nil {
+		s.log.Error("update command", "command", c.ID, "err", err)
+	}
+	s.audit(ctx, "device:"+d.ID, "device.action."+c.Action+"."+state, d.ID, map[string]string{"command": c.ID, "detail": res.Detail})
+	if retired {
+		go s.hub.disconnect(d.ID)
+		s.log.Info("device retired", "device", d.ID)
+	}
+}
+
+// handleRenew issues a new device certificate for a pending re-enroll
+// command. The old certificate stops working immediately.
+func (s *Server) handleRenew(w http.ResponseWriter, r *http.Request) {
+	d := s.authDevice(w, r)
+	if d == nil {
+		return
+	}
+	var req protocol.RenewRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad_request", "invalid JSON body")
+		return
+	}
+	c, err := s.cfg.Store.GetCommand(r.Context(), req.CommandID)
+	if err != nil || c.DeviceID != d.ID || c.Action != store.ActionReenroll || !c.Open() {
+		writeErr(w, http.StatusForbidden, "no_reenroll", "no pending re-enroll command for this device")
+		return
+	}
+	cert, err := s.cfg.CA.SignDeviceCSR(req.CSR, d.ID, s.cfg.DeviceCertValidity)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "bad_csr", err.Error())
+		return
+	}
+	serial := cert.SerialNumber.Text(16)
+	if err := s.cfg.Store.SetDeviceCert(r.Context(), d.ID, serial); err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal", "could not store certificate")
+		return
+	}
+	_ = s.cfg.Store.UpdateCommand(r.Context(), c.ID, store.CmdSucceeded, "new certificate "+serial)
+	s.audit(r.Context(), "device:"+d.ID, "device.action.reenroll.succeeded", d.ID, map[string]string{"command": c.ID, "cert_serial": serial})
+	writeJSON(w, http.StatusOK, protocol.RenewResponse{Certificate: pki.EncodeCertPEM(cert)})
+	// Drop the connection made with the old certificate. The agent
+	// normally reconnects with the new one first, which replaces it.
+	old := s.hub.get(d.ID)
+	go func() {
+		time.Sleep(2 * time.Second)
+		s.hub.drop(d.ID, old, "certificate superseded")
+	}()
+}
