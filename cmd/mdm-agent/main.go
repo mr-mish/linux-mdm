@@ -1,0 +1,89 @@
+// Command mdm-agent is the linux-mdm device agent.
+//
+//	mdm-agent enroll <enrollment-string>   enroll this device
+//	mdm-agent run                          connect and stay connected
+//	mdm-agent status                       show enrollment details
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"os"
+	"os/signal"
+	"syscall"
+
+	"github.com/mr-mish/linux-mdm/internal/agent"
+	"github.com/mr-mish/linux-mdm/internal/osinfo"
+	"github.com/mr-mish/linux-mdm/internal/signing"
+	"github.com/mr-mish/linux-mdm/internal/version"
+)
+
+func usage() {
+	fmt.Fprintf(os.Stderr, `usage: mdm-agent [--state-dir DIR] <command>
+
+commands:
+  enroll <enrollment-string>  enroll this device with a server
+  run                         connect to the server and stay connected
+  status                      show this device's enrollment
+  version                     print the agent version
+`)
+	os.Exit(2)
+}
+
+func main() {
+	stateDir := flag.String("state-dir", agent.DefaultStateDir, "agent state directory")
+	debug := flag.Bool("debug", false, "debug logging")
+	flag.Usage = usage
+	flag.Parse()
+	if flag.NArg() < 1 {
+		usage()
+	}
+	level := slog.LevelInfo
+	if *debug {
+		level = slog.LevelDebug
+	}
+	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	var err error
+	switch flag.Arg(0) {
+	case "enroll":
+		if flag.NArg() != 2 {
+			usage()
+		}
+		var e *agent.Enrollment
+		e, err = agent.Enroll(ctx, flag.Arg(1), *stateDir, osinfo.Collect())
+		if err == nil {
+			fmt.Printf("Enrolled as %s (tenant %s).\nStart the agent with: systemctl enable --now mdm-agent\n", e.DeviceID, e.TenantID)
+		}
+	case "run":
+		var id *agent.Identity
+		id, err = agent.LoadIdentity(*stateDir)
+		if err == nil {
+			a := &agent.Agent{ID: id, Info: osinfo.Collect, Log: log}
+			err = a.Run(ctx)
+		}
+	case "status":
+		var e agent.Enrollment
+		err = signing.ReadJSON(*stateDir+"/enrollment.json", &e)
+		if errors.Is(err, os.ErrNotExist) {
+			err = agent.ErrNotEnrolled
+		}
+		if err == nil {
+			fmt.Printf("device_id:  %s\ntenant_id:  %s\nserver:     %s\ngateway:    %s\nroot_key:   %s\n",
+				e.DeviceID, e.TenantID, e.ServerURL, e.GatewayURL, signing.KeyID(e.RootPublic))
+		}
+	case "version":
+		fmt.Println(version.Version)
+	default:
+		usage()
+	}
+	if err != nil {
+		log.Error(err.Error())
+		os.Exit(1)
+	}
+}

@@ -1,0 +1,27 @@
+[Unit]
+Description=linux-mdm device agent
+Documentation=https://github.com/mr-mish/linux-mdm
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/var/lib/linux-mdm/enrollment.json
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/mdm-agent run
+Restart=always
+RestartSec=5
+# The agent manages system configuration, so it runs as root, but the
+# rest of the system is locked down as far as that allows.
+NoNewPrivileges=yes
+ProtectHome=read-only
+PrivateTmp=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+StateDirectory=linux-mdm
+StateDirectoryMode=0700
+
+[Install]
+WantedBy=multi-user.target

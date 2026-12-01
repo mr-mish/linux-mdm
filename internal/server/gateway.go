@@ -1,0 +1,186 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
+
+	"github.com/mr-mish/linux-mdm/internal/protocol"
+	"github.com/mr-mish/linux-mdm/internal/store"
+)
+
+// hub tracks the devices connected to this gateway node.
+type hub struct {
+	mu    sync.Mutex
+	conns map[string]*deviceConn
+}
+
+type deviceConn struct {
+	ws     *websocket.Conn
+	cancel context.CancelFunc
+}
+
+func newHub() *hub { return &hub{conns: map[string]*deviceConn{}} }
+
+func (h *hub) add(id string, c *deviceConn) {
+	h.mu.Lock()
+	old := h.conns[id]
+	h.conns[id] = c
+	h.mu.Unlock()
+	if old != nil {
+		// A device reconnected; drop the stale connection.
+		old.ws.Close(websocket.StatusPolicyViolation, "replaced by newer connection")
+		old.cancel()
+	}
+}
+
+func (h *hub) remove(id string, c *deviceConn) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.conns[id] == c {
+		delete(h.conns, id)
+	}
+}
+
+func (h *hub) online(id string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	_, ok := h.conns[id]
+	return ok
+}
+
+func (h *hub) disconnect(id string) {
+	h.mu.Lock()
+	c := h.conns[id]
+	delete(h.conns, id)
+	h.mu.Unlock()
+	if c != nil {
+		c.ws.Close(websocket.StatusPolicyViolation, "device revoked")
+		c.cancel()
+	}
+}
+
+func (h *hub) closeAll() {
+	h.mu.Lock()
+	conns := h.conns
+	h.conns = map[string]*deviceConn{}
+	h.mu.Unlock()
+	for _, c := range conns {
+		c.ws.Close(websocket.StatusGoingAway, "server shutting down")
+		c.cancel()
+	}
+}
+
+func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
+	cert, ok := deviceFromTLS(r)
+	if !ok {
+		writeErr(w, http.StatusUnauthorized, "client_cert_required", "a device certificate is required")
+		return
+	}
+	deviceID := cert.Subject.CommonName
+	d, err := s.cfg.Store.GetDevice(r.Context(), deviceID)
+	switch {
+	case err != nil:
+		writeErr(w, http.StatusForbidden, "unknown_device", "device not enrolled")
+		return
+	case d.RevokedAt != nil:
+		writeErr(w, http.StatusForbidden, "revoked", "device has been revoked")
+		return
+	case d.CertSerial != cert.SerialNumber.Text(16):
+		writeErr(w, http.StatusForbidden, "stale_certificate", "certificate has been superseded")
+		return
+	}
+
+	ws, err := websocket.Accept(w, r, nil)
+	if err != nil {
+		return
+	}
+	ws.SetReadLimit(1 << 20)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	conn := &deviceConn{ws: ws, cancel: cancel}
+	log := s.log.With("device", deviceID)
+
+	// First message must be Hello.
+	helloCtx, helloCancel := context.WithTimeout(ctx, 15*time.Second)
+	var env protocol.Envelope
+	err = wsjson.Read(helloCtx, ws, &env)
+	helloCancel()
+	if err != nil || env.Type != protocol.TypeHello {
+		ws.Close(websocket.StatusPolicyViolation, "expected hello")
+		return
+	}
+	var hello protocol.Hello
+	if err := json.Unmarshal(env.Payload, &hello); err != nil || hello.ProtocolVersion != protocol.Version {
+		s.sendError(ctx, ws, "unsupported_protocol", "unsupported protocol version")
+		ws.Close(websocket.StatusPolicyViolation, "unsupported protocol version")
+		return
+	}
+	d.Hostname, d.OSID, d.OSVersion, d.OSPretty = hello.Device.Hostname, hello.Device.OSID, hello.Device.OSVersion, hello.Device.OSPretty
+	d.Kernel, d.Arch, d.AgentVersion, d.MachineID = hello.Device.Kernel, hello.Device.Arch, hello.Device.AgentVersion, hello.Device.MachineID
+	if err := s.cfg.Store.UpdateDeviceInfo(ctx, d); err != nil {
+		log.Error("update device info", "err", err)
+	}
+	s.touch(ctx, deviceID)
+
+	welcome, _ := protocol.NewEnvelope(protocol.TypeWelcome, protocol.Welcome{
+		DeviceID:          deviceID,
+		HeartbeatSeconds:  int(s.cfg.Heartbeat / time.Second),
+		ServerTimeUnixSec: time.Now().Unix(),
+	})
+	if err := wsjson.Write(ctx, ws, welcome); err != nil {
+		return
+	}
+	s.hub.add(deviceID, conn)
+	defer s.hub.remove(deviceID, conn)
+	log.Info("device connected", "hostname", d.Hostname, "os", d.OSPretty, "arch", d.Arch, "agent", d.AgentVersion)
+	defer log.Info("device disconnected")
+
+	// Heartbeat: ping and record last-seen.
+	go func() {
+		t := time.NewTicker(s.cfg.Heartbeat)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				pctx, pc := context.WithTimeout(ctx, 10*time.Second)
+				err := ws.Ping(pctx)
+				pc()
+				if err != nil {
+					cancel()
+					return
+				}
+				s.touch(ctx, deviceID)
+			}
+		}
+	}()
+
+	for {
+		var in protocol.Envelope
+		if err := wsjson.Read(ctx, ws, &in); err != nil {
+			return
+		}
+		switch in.Type {
+		default:
+			log.Debug("ignoring message", "type", in.Type)
+		}
+	}
+}
+
+func (s *Server) touch(ctx context.Context, id string) {
+	if err := s.cfg.Store.TouchDevice(ctx, id, time.Now().UTC()); err != nil && err != store.ErrNotFound {
+		s.log.Error("touch device", "device", id, "err", err)
+	}
+}
+
+func (s *Server) sendError(ctx context.Context, ws *websocket.Conn, code, msg string) {
+	env, _ := protocol.NewEnvelope(protocol.TypeError, protocol.Error{Code: code, Message: msg})
+	_ = wsjson.Write(ctx, ws, env)
+}
