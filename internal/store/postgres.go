@@ -121,11 +121,11 @@ func (p *Postgres) EnrollDevice(ctx context.Context, tokenHash []byte, d *Device
 	return tx.Commit(ctx)
 }
 
-const deviceCols = `id, tenant_id, hostname, os_id, os_version, os_pretty_name, kernel, arch, agent_version, machine_id, cert_serial, enrolled_at, last_seen_at, revoked_at`
+const deviceCols = `id, tenant_id, hostname, os_id, os_version, os_pretty_name, kernel, arch, agent_version, machine_id, cert_serial, enrolled_at, last_seen_at, revoked_at, retired_at`
 
 func scanDevice(row pgx.Row) (*Device, error) {
 	var d Device
-	err := row.Scan(&d.ID, &d.TenantID, &d.Hostname, &d.OSID, &d.OSVersion, &d.OSPretty, &d.Kernel, &d.Arch, &d.AgentVersion, &d.MachineID, &d.CertSerial, &d.EnrolledAt, &d.LastSeenAt, &d.RevokedAt)
+	err := row.Scan(&d.ID, &d.TenantID, &d.Hostname, &d.OSID, &d.OSVersion, &d.OSPretty, &d.Kernel, &d.Arch, &d.AgentVersion, &d.MachineID, &d.CertSerial, &d.EnrolledAt, &d.LastSeenAt, &d.RevokedAt, &d.RetiredAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}

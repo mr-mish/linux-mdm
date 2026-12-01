@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -23,6 +24,15 @@ type valuePlugin struct {
 	mu      sync.Mutex
 	value   string
 	applies int
+	removed bool
+}
+
+// Remove implements plugin.Remover.
+func (p *valuePlugin) Remove(context.Context) plugin.Result {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.value, p.removed = "", true
+	return plugin.Ok()
 }
 
 type valueSettings struct {
@@ -76,6 +86,8 @@ type device struct {
 	plugin *valuePlugin
 	engine *agent.Engine
 	dir    string
+	locks  *atomic.Int32
+	runErr chan error
 }
 
 // startDevice enrolls through enrollNode and connects to connectNode.
@@ -102,9 +114,11 @@ func startDevice(t *testing.T, ctx context.Context, enrollNode, connectNode *env
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := &agent.Agent{ID: id, Info: info(host, "debian", "arm64"), Log: log, Engine: eng, MaxBackoff: 200 * time.Millisecond}
-	go a.Run(ctx)
-	return &device{id: enr.DeviceID, plugin: vp, engine: eng, dir: dir}
+	d := &device{id: enr.DeviceID, plugin: vp, engine: eng, dir: dir, locks: &atomic.Int32{}, runErr: make(chan error, 1)}
+	a := &agent.Agent{ID: id, Info: info(host, "debian", "arm64"), Log: log, Engine: eng, MaxBackoff: 200 * time.Millisecond,
+		Dir: dir, Lock: func(context.Context) error { d.locks.Add(1); return nil }}
+	go func() { d.runErr <- a.Run(ctx) }()
+	return d
 }
 
 func (e *env) putProfile(t *testing.T, name, enforcement, value string) int {

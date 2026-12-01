@@ -91,15 +91,8 @@ func (s *Server) handleStatus(ctx context.Context, deviceID string, raw json.Raw
 		s.log.Warn("bad status report", "device", deviceID, "err", err)
 		return
 	}
-	if len(r.Declarations) > 0 {
-		st := make([]store.DeclarationStatus, 0, len(r.Declarations))
-		for _, d := range r.Declarations {
-			st = append(st, store.DeclarationStatus{Identifier: d.Identifier, Version: d.Version, State: d.State, Reason: d.Reason})
-		}
-		if err := s.cfg.Store.PutDeclarationStatus(ctx, deviceID, st); err != nil {
-			s.log.Error("store declaration status", "device", deviceID, "err", err)
-		}
-	}
+	// Items first, so anyone who sees a new declaration state also sees
+	// the inventory reported with it.
 	if len(r.Items) > 0 {
 		items := make([]store.StatusItem, 0, len(r.Items))
 		for k, v := range r.Items {
@@ -107,6 +100,15 @@ func (s *Server) handleStatus(ctx context.Context, deviceID string, raw json.Raw
 		}
 		if err := s.cfg.Store.PutStatusItems(ctx, deviceID, items); err != nil {
 			s.log.Error("store status items", "device", deviceID, "err", err)
+		}
+	}
+	if len(r.Declarations) > 0 {
+		st := make([]store.DeclarationStatus, 0, len(r.Declarations))
+		for _, d := range r.Declarations {
+			st = append(st, store.DeclarationStatus{Identifier: d.Identifier, Version: d.Version, State: d.State, Reason: d.Reason})
+		}
+		if err := s.cfg.Store.PutDeclarationStatus(ctx, deviceID, st); err != nil {
+			s.log.Error("store declaration status", "device", deviceID, "err", err)
 		}
 	}
 	s.log.Debug("status report", "device", deviceID, "declarations", len(r.Declarations), "items", len(r.Items), "full", r.Full)

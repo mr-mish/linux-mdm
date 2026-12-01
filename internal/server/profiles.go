@@ -285,17 +285,32 @@ func (s *Server) handleDeviceStatus(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "not_found", "device not found")
 		return
 	}
-	want, err := s.cfg.Store.DeviceDeclarations(ctx, d.TenantID, d.ID)
+	decls, err := s.declarationViews(ctx, d)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "internal", "status failed")
 		return
+	}
+	view := DeviceStatusView{Device: DeviceView{Device: *d, Online: s.hub.online(d.ID)}, Declarations: decls}
+	view.Items, _ = s.cfg.Store.ListStatusItems(ctx, d.ID)
+	if view.Items == nil {
+		view.Items = []store.StatusItem{}
+	}
+	writeJSON(w, http.StatusOK, view)
+}
+
+// declarationViews compares what a device should have with what it last
+// reported.
+func (s *Server) declarationViews(ctx context.Context, d *store.Device) ([]DeclarationView, error) {
+	want, err := s.cfg.Store.DeviceDeclarations(ctx, d.TenantID, d.ID)
+	if err != nil {
+		return nil, err
 	}
 	got, _ := s.cfg.Store.ListDeclarationStatus(ctx, d.ID)
 	reported := map[string]store.DeclarationStatus{}
 	for _, g := range got {
 		reported[g.Identifier] = g
 	}
-	view := DeviceStatusView{Device: DeviceView{Device: *d, Online: s.hub.online(d.ID)}, Declarations: []DeclarationView{}}
+	out := []DeclarationView{}
 	for _, a := range want {
 		v := DeclarationView{Identifier: a.Identifier, Domain: domainOf(a.Declaration), Profile: a.Profile, Enforcement: a.Enforcement, Version: a.Version, State: statePending}
 		if rep, ok := reported[a.Identifier]; ok {
@@ -304,11 +319,7 @@ func (s *Server) handleDeviceStatus(w http.ResponseWriter, r *http.Request) {
 				v.State, v.Reason = rep.State, rep.Reason
 			}
 		}
-		view.Declarations = append(view.Declarations, v)
+		out = append(out, v)
 	}
-	view.Items, _ = s.cfg.Store.ListStatusItems(ctx, d.ID)
-	if view.Items == nil {
-		view.Items = []store.StatusItem{}
-	}
-	writeJSON(w, http.StatusOK, view)
+	return out, nil
 }

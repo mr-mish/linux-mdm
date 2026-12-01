@@ -194,3 +194,18 @@ func (p *Plugin) StatusItems(ctx context.Context) map[string]any {
 	}
 	return items
 }
+
+// Remove deletes the managed drop-in and reloads sshd.
+func (p *Plugin) Remove(ctx context.Context) plugin.Result {
+	err := os.Remove(p.Host.Path(dropIn))
+	if os.IsNotExist(err) {
+		return plugin.Ok()
+	}
+	if err != nil {
+		return plugin.Fail("remove %s: %v", dropIn, err)
+	}
+	if _, err := p.Host.Run(ctx, nil, "systemctl", "reload-or-restart", "ssh.service"); err != nil {
+		_, _ = p.Host.Run(ctx, nil, "systemctl", "reload-or-restart", "sshd.service")
+	}
+	return plugin.Ok()
+}

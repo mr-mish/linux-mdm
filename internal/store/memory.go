@@ -16,13 +16,14 @@ type memToken struct {
 
 // Memory is an in-memory Store.
 type Memory struct {
-	mu      sync.Mutex
-	tenants map[string]string
-	tokens  map[string]*memToken
-	devices map[string]*Device
-	audit   []AuditEntry
-	now     func() time.Time
-	x       *memState
+	mu       sync.Mutex
+	tenants  map[string]string
+	tokens   map[string]*memToken
+	devices  map[string]*Device
+	audit    []AuditEntry
+	now      func() time.Time
+	x        *memState
+	commands map[string]*Command
 }
 
 // NewMemory returns an empty in-memory store.

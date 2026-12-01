@@ -67,6 +67,10 @@ func main() {
 			var a *agent.Agent
 			if a, err = agent.NewDefault(id, *stateDir, log); err == nil {
 				err = a.Run(ctx)
+				if errors.Is(err, agent.ErrRetired) {
+					log.Info("this device was retired; the agent will not start again until it is re-enrolled")
+					err = nil
+				}
 			}
 		}
 	case "status":

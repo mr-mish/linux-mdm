@@ -2,7 +2,15 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X github.com/mr-mish/linux-mdm/internal/version.Version=$(VERSION)
 ARCHES  := amd64 arm64
 
-.PHONY: build test test-pg cross
+.PHONY: all web build test test-pg cross
+
+# Everything, including the web console that mdm-server embeds.
+all: web build
+
+# The admin console (Vue). Needs Node 20+. Without it, mdm-server still
+# builds and serves a note in place of the console.
+web:
+	cd web && npm ci --no-audit --no-fund && npm run build
 
 build:
 	go build -trimpath -ldflags "$(LDFLAGS)" -o bin/ ./cmd/...
