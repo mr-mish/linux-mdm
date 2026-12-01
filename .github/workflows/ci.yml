@@ -92,8 +92,9 @@ jobs:
         run: make cross
       - name: Run arm64 agent under emulation
         run: |
-          sudo apt-get update -q && sudo apt-get install -y -q qemu-user-static
-          qemu-aarch64-static dist/linux-arm64/mdm-agent version
+          sudo apt-get update -q && sudo apt-get install -y -q qemu-user
+          qemu-aarch64 dist/linux-arm64/mdm-agent version
+          qemu-aarch64 dist/linux-arm64/mdmctl 2>&1 | grep -q "usage: mdmctl"
       - uses: actions/upload-artifact@v4
         with:
           name: linux-mdm-binaries
