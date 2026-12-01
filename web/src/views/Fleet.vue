@@ -41,10 +41,26 @@ async function createToken() {
     enrollError.value = (e as Error).message
   }
 }
+// The server URL inside the enrollment string is the one devices use,
+// which may differ from the address this console is open on.
+const serverURL = computed(() => {
+  const e = enrollment.value?.enrollment
+  if (!e?.startsWith('mdm1:')) return location.origin
+  try {
+    const b64 = e.slice(5).replace(/-/g, '+').replace(/_/g, '/')
+    return (JSON.parse(atob(b64 + '='.repeat((4 - (b64.length % 4)) % 4))).url as string).replace(/\/$/, '')
+  } catch {
+    return location.origin
+  }
+})
+const installCommand = computed(() =>
+  enrollment.value ? `curl -fsSLk ${serverURL.value}/install.sh | sudo sh -s -- '${enrollment.value.enrollment}'` : '',
+)
+
 async function copy() {
   if (!enrollment.value) return
   try {
-    await navigator.clipboard.writeText(`sudo mdm-agent enroll '${enrollment.value.enrollment}'`)
+    await navigator.clipboard.writeText(installCommand.value)
     copied.value = true
     setTimeout(() => (copied.value = false), 1500)
   } catch {
@@ -126,9 +142,9 @@ function closeEnroll() {
         <div class="foot"><button @click="closeEnroll">Cancel</button><button class="primary" @click="createToken">Create enrollment string</button></div>
       </template>
       <template v-else>
-        <p style="margin-top: 0">On the device, install the agent and run as root:</p>
-        <pre class="mono card" style="white-space: pre-wrap; word-break: break-all; margin: 0">sudo mdm-agent enroll '{{ enrollment.enrollment }}'
-sudo systemctl enable --now mdm-agent</pre>
+        <p style="margin-top: 0">On the device (Ubuntu, Debian, Raspberry Pi OS or Fedora), run:</p>
+        <pre class="mono card" style="white-space: pre-wrap; word-break: break-all; margin: 0">{{ installCommand }}</pre>
+        <p class="muted" style="margin-bottom: 0">It checks the server against the fingerprint in the string, installs the agent package, enrolls and starts it. If the agent is already installed: <code>sudo mdm-agent enroll '…'</code> and <code>sudo systemctl enable --now mdm-agent</code>.</p>
         <p class="muted">Expires {{ new Date(enrollment.expires_at).toLocaleString() }}. The device appears here as soon as it connects.</p>
         <div class="foot"><button @click="copy">{{ copied ? 'Copied' : 'Copy command' }}</button><button class="primary" @click="closeEnroll">Done</button></div>
       </template>

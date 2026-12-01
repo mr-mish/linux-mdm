@@ -7,6 +7,7 @@ ConditionPathExists=/var/lib/linux-mdm/enrollment.json
 
 [Service]
 Type=simple
+EnvironmentFile=-/etc/default/mdm-agent
 ExecStart=/usr/bin/mdm-agent run
 Restart=always
 RestartSec=5

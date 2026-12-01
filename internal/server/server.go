@@ -49,6 +49,10 @@ type Config struct {
 	// Defaults to a LocalNotifier (single node).
 	Notifier Notifier
 
+	// DownloadsDir holds agent packages (.deb/.rpm) served to devices at
+	// /downloads/ for install.sh. Empty disables downloads.
+	DownloadsDir string
+
 	// Console is the built admin web console, served at /. Nil serves a
 	// short note on how to build it.
 	Console fs.FS
@@ -151,6 +155,9 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /v1/enroll", s.handleEnroll)
 	m.HandleFunc("GET /v1/ws", s.handleWS)
 	m.HandleFunc("POST /v1/renew", s.handleRenew)
+	m.HandleFunc("GET /ca.crt", s.handleCACert)
+	m.HandleFunc("GET /install.sh", s.handleInstallScript)
+	m.HandleFunc("GET /downloads/{name}", s.handleDownload)
 	m.HandleFunc("POST /v1/admin/enrollment-tokens", s.admin(s.handleCreateToken))
 	m.HandleFunc("GET /v1/admin/devices", s.admin(s.handleListDevices))
 	m.HandleFunc("GET /v1/admin/devices/{id}", s.admin(s.handleGetDevice))

@@ -109,6 +109,17 @@ jobs:
           sudo apt-get update -q && sudo apt-get install -y -q qemu-user
           qemu-aarch64 dist/linux-arm64/mdm-agent version
           qemu-aarch64 dist/linux-arm64/mdmctl 2>&1 | grep -q "usage: mdmctl"
+      - name: Agent packages (.deb and .rpm, amd64 and arm64)
+        run: |
+          sudo apt-get install -y -q rpm
+          make build packages
+          ls -l dist/packages
+      - name: Install from packages on every distro and enroll (arm64 Debian stands in for a Pi)
+        run: |
+          docker run --privileged --rm tonistiigi/binfmt:qemu-v8.1.5 --install arm64
+          scripts/ci-install-test.sh ubuntu:24.04 ubuntu:22.04 debian:12 fedora:41 debian:12@arm64
+      - name: Server image builds (console and agent packages included)
+        run: docker build -q -t linux-mdm-server:ci . && docker run --rm linux-mdm-server:ci --version
       - uses: actions/upload-artifact@v4
         with:
           name: linux-mdm-binaries

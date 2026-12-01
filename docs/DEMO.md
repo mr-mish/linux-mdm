@@ -1,0 +1,81 @@
+# Demo script (about 12 minutes)
+
+The story: one admin, a mixed Linux fleet of laptops, VMs and Raspberry Pis on Ubuntu, Debian, Raspberry Pi OS and Fedora. They describe the desired state once, and every device enforces it, reports back and can be acted on remotely.
+
+## Before you start
+
+- The fleet is set up as in [FLEET.md](FLEET.md): 10+ devices online, the `baseline` profile assigned to all in **report** mode.
+- One spare device or VM that is **not** enrolled yet, with `curl` installed (for scene 2).
+- On two devices you will tamper with (one Ubuntu GNOME laptop, one Fedora VM): `MDM_RECONCILE_INTERVAL=30s` is set as described in FLEET.md.
+- Browser open on the console and signed in. A terminal open on the Ubuntu laptop and the Fedora VM.
+
+## 1. The fleet at a glance (1 min)
+
+Open **Devices**.
+
+> "These are ten-plus real machines: laptops, VMs and Raspberry Pis, across four distributions and two CPU architectures. Each runs one small agent that holds a live, mutually authenticated connection to the server."
+
+Point out the tiles (managed, online, compliant, need attention) and the OS and arch columns.
+
+## 2. Enroll a device live (2 min)
+
+Click **Enroll a device**, label it `demo-new`, and copy the command. Run it on the spare machine.
+
+> "One command. It checks the server's identity against a fingerprint inside the enrollment string, before it downloads anything. Then it installs the native package for this distro and CPU, enrolls with a single-use token and starts the service."
+
+The device appears online in the list within seconds.
+
+## 3. Declare the desired state (2 min)
+
+Open **Profiles → baseline**. Walk through the four declarations: firewall, GNOME screen lock, SSH hardening and required packages.
+
+> "This is declarative. We don't run scripts on devices; we say what should be true. Every declaration is versioned and signed with a key whose root never touches this server."
+
+Go back to **Devices**. In report mode the fleet shows what *would* change: drifted items, and `unsupported` where a device can't do something (no GNOME on a Pi, for example). Open one device and show the per-declaration detail and inventory.
+
+## 4. Enforce it (2 min)
+
+In **Profiles → baseline**, switch Enforcement to **remediate** and click **Save and push**.
+
+> "The change is pushed to every online device immediately. No polling."
+
+Watch **Devices**: drifted counts drop and devices turn compliant over the next 10–60 seconds (installing packages takes longest).
+
+## 5. Drift and self-healing (2 min)
+
+On the Ubuntu laptop: `sudo ufw disable`. On the Fedora VM: `sudo systemctl stop firewalld`.
+
+> "A user with sudo turns the firewall off. The agent notices on its next check, puts it back, and reports what happened."
+
+Within about 30 seconds both are compliant again; the device page shows the firewall `applied` again. (v1 promise: we keep honest users compliant and report drift; a determined root user can still stop the agent, and the server shows it as offline.)
+
+## 6. Offline devices catch up (1 min, optional)
+
+Unplug a Pi's network. In **Profiles → baseline**, change one setting (for example `max_auth_tries: 3`) and save. Plug the Pi back in.
+
+> "The Pi kept enforcing the last signed state while it was offline. When it reconnects, it gets the new version and reports in."
+
+## 7. Remote actions (2 min)
+
+On the Ubuntu laptop's page:
+
+- **Lock**: the screen locks right away. The action history shows `succeeded`.
+- **Re-enroll**: the device gets a fresh key and certificate; the certificate serial changes on the page and the device stays online.
+
+On a VM you can spare, click **Retire**.
+
+> "Retire removes what we manage (screen lock settings, the SSH drop-in), deletes the device's identity and stops the agent. The device moves to 'Removed devices', and nothing it holds can connect again."
+
+## 8. Accountability (30 s)
+
+Open **Audit log**. Every enrollment, profile change, assignment and remote action is there, and entries can't be changed or deleted.
+
+## If something goes wrong
+
+- A device shows offline: check `sudo systemctl status mdm-agent` on it, or skip it. The rest of the fleet keeps working.
+- Remediation takes long: package installs on a Pi can take a minute. Move on and come back.
+- The console says the token was not accepted: sign in again with the admin token from the server setup.
+
+## Resetting for another run
+
+Switch `baseline` back to **report**. Retired devices need a new enrollment string to come back (FLEET.md, step 2).

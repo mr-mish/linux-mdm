@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/mr-mish/linux-mdm/internal/agent"
 	"github.com/mr-mish/linux-mdm/internal/osinfo"
@@ -33,9 +34,19 @@ commands:
 	os.Exit(2)
 }
 
+func envDuration(name string, def time.Duration) time.Duration {
+	if v := os.Getenv(name); v != "" {
+		if d, err := time.ParseDuration(v); err == nil && d >= 10*time.Second {
+			return d
+		}
+	}
+	return def
+}
+
 func main() {
 	stateDir := flag.String("state-dir", agent.DefaultStateDir, "agent state directory")
 	debug := flag.Bool("debug", false, "debug logging")
+	interval := flag.Duration("interval", envDuration("MDM_RECONCILE_INTERVAL", 5*time.Minute), "how often to re-check the device for drift (MDM_RECONCILE_INTERVAL)")
 	flag.Usage = usage
 	flag.Parse()
 	if flag.NArg() < 1 {
@@ -65,7 +76,7 @@ func main() {
 		id, err = agent.LoadIdentity(*stateDir)
 		if err == nil {
 			var a *agent.Agent
-			if a, err = agent.NewDefault(id, *stateDir, log); err == nil {
+			if a, err = agent.NewDefault(id, *stateDir, *interval, log); err == nil {
 				err = a.Run(ctx)
 				if errors.Is(err, agent.ErrRetired) {
 					log.Info("this device was retired; the agent will not start again until it is re-enrolled")

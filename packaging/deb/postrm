@@ -1,0 +1,8 @@
+#!/bin/sh
+set -e
+if [ -d /run/systemd/system ]; then
+	systemctl daemon-reload || true
+fi
+# The enrollment in /var/lib/linux-mdm is kept on remove and purge alike.
+# Retire the device from the console to unenroll it cleanly.
+exit 0

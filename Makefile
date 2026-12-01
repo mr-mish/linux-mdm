@@ -1,8 +1,10 @@
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X github.com/mr-mish/linux-mdm/internal/version.Version=$(VERSION)
 ARCHES  := amd64 arm64
+# Package version (deb/rpm); bump for each fleet rollout.
+PKG_VERSION ?= 0.4.0
 
-.PHONY: all web build test test-pg cross
+.PHONY: all web build test test-pg cross packages deb rpm
 
 # Everything, including the web console that mdm-server embeds.
 all: web build
@@ -27,3 +29,18 @@ cross:
 	@for arch in $(ARCHES); do \
 		CGO_ENABLED=0 GOOS=linux GOARCH=$$arch go build -trimpath -ldflags "$(LDFLAGS)" -o dist/linux-$$arch/ ./cmd/... || exit 1; \
 	done
+
+# Agent packages for the fleet in dist/packages: .deb (Ubuntu, Debian,
+# Raspberry Pi OS) and .rpm (Fedora) for amd64 and arm64. mdm-server serves
+# this directory to devices (see install.sh).
+packages: deb rpm
+
+deb: cross
+	@for arch in $(ARCHES); do \
+		scripts/build-deb.sh $(PKG_VERSION) $$arch dist/linux-$$arch/mdm-agent dist/packages || exit 1; \
+	done
+
+# Needs rpmbuild (Fedora: rpm-build, Debian/Ubuntu: rpm).
+rpm: cross
+	scripts/build-rpm.sh $(PKG_VERSION) x86_64 dist/linux-amd64/mdm-agent dist/packages
+	scripts/build-rpm.sh $(PKG_VERSION) aarch64 dist/linux-arm64/mdm-agent dist/packages
