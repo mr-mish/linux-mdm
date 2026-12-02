@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/mr-mish/linux-mdm/internal/pki"
+	"github.com/mr-mish/linux-mdm/internal/plugins/registry"
 	"github.com/mr-mish/linux-mdm/internal/protocol"
 	"github.com/mr-mish/linux-mdm/internal/signing"
 	"github.com/mr-mish/linux-mdm/internal/store"
@@ -56,6 +57,10 @@ type Config struct {
 	// Console is the built admin web console, served at /. Nil serves a
 	// short note on how to build it.
 	Console fs.FS
+
+	// ValidateSettings checks a declaration's settings when a profile is
+	// saved. Defaults to the plugin catalog (registry.Validate).
+	ValidateSettings func(domain string, settings json.RawMessage) error
 
 	DeviceCertValidity time.Duration
 	Heartbeat          time.Duration
@@ -93,6 +98,9 @@ func New(cfg Config) (*Server, error) {
 	}
 	if cfg.Notifier == nil {
 		cfg.Notifier = &LocalNotifier{}
+	}
+	if cfg.ValidateSettings == nil {
+		cfg.ValidateSettings = registry.Validate
 	}
 	if err := cfg.Signer.Cert.Verify(cfg.RootPublic, cfg.TenantID, time.Now()); err != nil {
 		return nil, fmt.Errorf("signing certificate does not verify against the root key: %w", err)
@@ -165,6 +173,10 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /v1/admin/devices/{id}/status", s.admin(s.handleDeviceStatus))
 	m.HandleFunc("POST /v1/admin/devices/{id}/actions", s.admin(s.handleCreateAction))
 	m.HandleFunc("GET /v1/admin/devices/{id}/commands", s.admin(s.handleListCommands))
+	m.HandleFunc("GET /v1/admin/catalog", s.admin(s.handleCatalog))
+	m.HandleFunc("POST /v1/admin/profiles/yaml/parse", s.admin(s.handleParseYAML))
+	m.HandleFunc("POST /v1/admin/profiles/yaml/render", s.admin(s.handleRenderYAML))
+	m.HandleFunc("GET /v1/admin/profiles/{name}/yaml", s.admin(s.handleExportYAML))
 	m.HandleFunc("GET /v1/admin/profiles", s.admin(s.handleListProfiles))
 	m.HandleFunc("GET /v1/admin/profiles/{name}", s.admin(s.handleGetProfile))
 	m.HandleFunc("PUT /v1/admin/profiles/{name}", s.admin(s.handlePutProfile))

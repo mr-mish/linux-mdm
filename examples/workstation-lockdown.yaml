@@ -1,0 +1,72 @@
+# Device restrictions for company laptops and desktops.
+#   mdmctl profile apply -f examples/workstation-lockdown.yaml
+# Start in report mode to see what would change, then switch to remediate.
+name: workstation-lockdown
+enforcement: report
+declarations:
+  - domain: devices.peripherals
+    settings:
+      block_usb_storage: true
+      block_firewire: true
+      block_thunderbolt: false
+
+  - domain: desktop.lockdown        # GNOME only
+    settings:
+      disable_usb_automount: true
+      disable_lock_screen_notifications: true
+      disable_user_switching: true
+
+  - domain: security.passwords
+    settings:
+      min_length: 12
+      min_character_classes: 3
+      reject_username: true
+      dictionary_check: true
+      max_age_days: 365
+      warn_days: 14
+
+  - domain: security.lockout
+    settings:
+      max_attempts: 5
+      window_minutes: 15
+      unlock_after_minutes: 15
+
+  - domain: system.banner
+    settings:
+      message: |
+        Authorized use only.
+        Activity on this device may be monitored and recorded.
+      console: true
+      ssh: true
+      gnome_login: true
+
+  - domain: security.kernel
+    settings:
+      disable_core_dumps: true
+      restrict_kernel_logs: true
+      hide_kernel_pointers: true
+      full_aslr: true
+      protect_links: true
+      ignore_icmp_redirects: true
+      syn_cookies: true
+
+  - domain: system.services
+    settings:
+      masked: [avahi-daemon]
+
+  - domain: packages.blocked
+    settings:
+      blocked: [telnet, rsh-client]
+
+  - domain: system.updates
+    settings:
+      automatic_security_updates: true
+      auto_reboot: false
+
+  - domain: compliance.encryption
+    settings:
+      require_root_encrypted: true
+
+  - domain: security.mac
+    settings:
+      require_enforcing: true

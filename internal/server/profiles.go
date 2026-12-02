@@ -21,9 +21,10 @@ type ProfileRequest struct {
 	Declarations []ConfigDeclaration `json:"declarations"`
 }
 
-// ConfigDeclaration is a configuration as an admin writes it.
+// ConfigDeclaration is a configuration as an admin writes it. An empty
+// Identifier gets DefaultIdentifier.
 type ConfigDeclaration struct {
-	Identifier string          `json:"identifier"`
+	Identifier string          `json:"identifier,omitempty"`
 	Domain     string          `json:"domain"`
 	Settings   json.RawMessage `json:"settings"`
 }
@@ -38,6 +39,11 @@ var (
 	profileNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 	domainRE      = regexp.MustCompile(`^[a-z0-9]+(\.[a-z0-9-]+)+$`)
 )
+
+// DefaultIdentifier names a profile's declaration for a domain.
+func DefaultIdentifier(profile, domain string) string {
+	return "com.linuxmdm." + profile + "." + domain
+}
 
 func domainOf(d declaration.Declaration) string {
 	var p struct {
@@ -135,6 +141,13 @@ func (s *Server) handlePutProfile(w http.ResponseWriter, r *http.Request) {
 	for _, c := range req.Declarations {
 		if !domainRE.MatchString(c.Domain) {
 			writeErr(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("%s: invalid domain %q", c.Identifier, c.Domain))
+			return
+		}
+		if c.Identifier == "" {
+			c.Identifier = DefaultIdentifier(name, c.Domain)
+		}
+		if err := s.cfg.ValidateSettings(c.Domain, c.Settings); err != nil {
+			writeErr(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("%s: %v", c.Domain, err))
 			return
 		}
 		if seenDomain[c.Domain] {

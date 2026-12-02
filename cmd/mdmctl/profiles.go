@@ -1,30 +1,19 @@
 package main
 
 import (
-	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"strings"
 	"text/tabwriter"
 	"time"
 
-	"gopkg.in/yaml.v3"
-
+	"github.com/mr-mish/linux-mdm/internal/catalog"
 	"github.com/mr-mish/linux-mdm/internal/server"
 	"github.com/mr-mish/linux-mdm/internal/store"
 )
-
-// profileFile is the YAML format admins write.
-type profileFile struct {
-	Name         string `yaml:"name"`
-	Enforcement  string `yaml:"enforcement"`
-	Declarations []struct {
-		Identifier string         `yaml:"identifier"`
-		Domain     string         `yaml:"domain"`
-		Settings   map[string]any `yaml:"settings"`
-	} `yaml:"declarations"`
-}
 
 func profileApply(args []string) {
 	fs := flag.NewFlagSet("profile apply", flag.ExitOnError)
@@ -37,37 +26,60 @@ func profileApply(args []string) {
 	if err != nil {
 		die("%v", err)
 	}
-	var pf profileFile
-	dec := yaml.NewDecoder(strings.NewReader(string(b)))
-	dec.KnownFields(true)
-	if err := dec.Decode(&pf); err != nil {
-		die("%s: %v", *file, err)
-	}
-	if pf.Name == "" {
-		die("%s: name is required", *file)
-	}
-	req := server.ProfileRequest{Enforcement: pf.Enforcement}
-	for _, d := range pf.Declarations {
-		settings, err := json.Marshal(d.Settings)
-		if err != nil {
-			die("%s: %v", d.Identifier, err)
-		}
-		if d.Settings == nil {
-			settings = []byte(`{}`)
-		}
-		req.Declarations = append(req.Declarations, server.ConfigDeclaration{Identifier: d.Identifier, Domain: d.Domain, Settings: settings})
-	}
+	// The server checks the file against its catalog and resolves
+	// assign_to, so errors match what the console shows.
+	var pf server.ProfileFile
+	call("POST", "/v1/admin/profiles/yaml/parse", b, &pf)
 	var p store.Profile
-	call("PUT", "/v1/admin/profiles/"+pf.Name, req, &p)
+	call("PUT", "/v1/admin/profiles/"+pf.Name, server.ProfileRequest{Enforcement: pf.Enforcement, Declarations: pf.Declarations}, &p)
+	if len(pf.AssignTo) > 0 {
+		call("PUT", "/v1/admin/profiles/"+pf.Name+"/assignments", server.AssignRequest{Targets: pf.Targets}, &p)
+	}
 	fmt.Printf("Profile %s (%s):\n", p.Name, p.Enforcement)
 	for _, d := range p.Declarations {
-		fmt.Printf("  %-45s v%d\n", d.Identifier, d.Version)
+		fmt.Printf("  %-50s v%d\n", d.Identifier, d.Version)
 	}
 	if len(p.Targets) == 0 {
 		fmt.Printf("Not assigned yet. Run: mdmctl profile assign %s --all\n", p.Name)
 	} else {
 		fmt.Printf("Pushed to: %s\n", strings.Join(p.Targets, ", "))
 	}
+}
+
+func profileExport(args []string) {
+	if len(args) != 1 {
+		die("usage: mdmctl profile export NAME > NAME.yaml")
+	}
+	c, srv, tok := client()
+	req, _ := http.NewRequest("GET", srv+"/v1/admin/profiles/"+args[0]+"/yaml", nil)
+	req.Header.Set("Authorization", "Bearer "+tok)
+	resp, err := c.Do(req)
+	if err != nil {
+		die("%v", err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK {
+		die("%s: %s", resp.Status, strings.TrimSpace(string(b)))
+	}
+	os.Stdout.Write(b)
+}
+
+func catalogList() {
+	var cat struct {
+		Domains []catalog.Domain `json:"domains"`
+	}
+	call("GET", "/v1/admin/catalog", nil, &cat)
+	tw := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(tw, "DOMAIN\tCATEGORY\tTITLE\tSETTINGS")
+	for _, d := range cat.Domains {
+		keys := make([]string, len(d.Fields))
+		for i, f := range d.Fields {
+			keys[i] = f.Key
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", d.Domain, d.Category, d.Title, strings.Join(keys, ", "))
+	}
+	tw.Flush()
 }
 
 type multi []string

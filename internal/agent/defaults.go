@@ -10,10 +10,7 @@ import (
 
 	"github.com/mr-mish/linux-mdm/internal/osinfo"
 	"github.com/mr-mish/linux-mdm/internal/plugin"
-	"github.com/mr-mish/linux-mdm/internal/plugins/firewall"
-	"github.com/mr-mish/linux-mdm/internal/plugins/packages"
-	"github.com/mr-mish/linux-mdm/internal/plugins/screenlock"
-	"github.com/mr-mish/linux-mdm/internal/plugins/sshd"
+	"github.com/mr-mish/linux-mdm/internal/plugins/registry"
 	"github.com/mr-mish/linux-mdm/internal/signing"
 	"github.com/mr-mish/linux-mdm/internal/sys"
 )
@@ -41,18 +38,9 @@ func (a *Agent) Probe() func(context.Context) error {
 	}
 }
 
-// DefaultPlugins returns the v1 payload plugins for the real host.
+// DefaultPlugins returns every payload plugin for the real host.
 func DefaultPlugins(h sys.Host, probe func(context.Context) error) map[string]plugin.Plugin {
-	m := map[string]plugin.Plugin{}
-	for _, p := range []plugin.Plugin{
-		firewall.New(h, probe),
-		screenlock.New(h),
-		sshd.New(h),
-		packages.New(h),
-	} {
-		m[p.Domain()] = p
-	}
-	return m
+	return registry.Plugins(h, probe)
 }
 
 // Facts reports base inventory items.
