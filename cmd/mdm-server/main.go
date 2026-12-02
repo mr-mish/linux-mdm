@@ -3,8 +3,10 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net"
 	"os"
@@ -64,10 +66,16 @@ func run(log *slog.Logger, listen, publicURL, dbURL, dataDir, keysDir, adminToke
 	}
 	k, err := keys.LoadServer(keysDir)
 	if err != nil {
+		if errors.Is(err, fs.ErrPermission) {
+			return fmt.Errorf("load keys from %s: %w (the keys must be readable by uid %d; with Docker run: sudo chown -R 65532:65532 deploy/keys/server)", keysDir, err, os.Getuid())
+		}
 		return fmt.Errorf("load keys from %s (create them with `mdmctl keys init`): %w", keysDir, err)
 	}
 	ca, err := pki.LoadOrCreateCA(dataDir)
 	if err != nil {
+		if errors.Is(err, fs.ErrPermission) {
+			return fmt.Errorf("device CA in %s: %w (the directory must be writable by uid %d)", dataDir, err, os.Getuid())
+		}
 		return fmt.Errorf("device CA: %w", err)
 	}
 

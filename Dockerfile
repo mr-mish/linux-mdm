@@ -17,11 +17,13 @@ ARG VERSION=dev
 ARG PKG_VERSION=0.4.0
 RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X github.com/mr-mish/linux-mdm/internal/version.Version=${VERSION}" -o /out/ ./cmd/mdm-server ./cmd/mdmctl
 # Agent packages the server hands to devices (install.sh).
-RUN make deb rpm VERSION=${VERSION} PKG_VERSION=${PKG_VERSION} && mkdir -p /out/downloads && cp dist/packages/* /out/downloads/
+RUN make deb rpm VERSION=${VERSION} PKG_VERSION=${PKG_VERSION} && mkdir -p /out/downloads /out/data && cp dist/packages/* /out/downloads/
 
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=build /out/mdm-server /out/mdmctl /usr/bin/
 COPY --from=build /out/downloads/ /usr/share/linux-mdm/downloads/
+# /data must belong to the container user so a fresh volume is writable.
+COPY --from=build --chown=65532:65532 /out/data /data
 ENV MDM_DOWNLOADS_DIR=/usr/share/linux-mdm/downloads
 USER nonroot
 EXPOSE 8443

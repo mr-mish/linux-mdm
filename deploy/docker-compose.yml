@@ -1,12 +1,14 @@
 # Local demo stack: Postgres plus the linux-mdm server.
 #
 #   1. mdmctl keys init --out deploy/keys          (once; keeps root key in deploy/keys/root)
-#   2. MDM_PUBLIC_HOST=<your LAN IP or DNS name> MDM_ADMIN_TOKEN=<long random> docker compose -f deploy/docker-compose.yml up -d
+#   2. sudo chown -R 65532:65532 deploy/keys/server (the server runs as uid 65532 and must read its keys)
+#   3. MDM_PUBLIC_HOST=<public IP, LAN IP or DNS name> MDM_ADMIN_TOKEN=<long random> docker compose -f deploy/docker-compose.yml up -d --build
 #
 # Only deploy/keys/server is mounted into the container; the root key stays on the host.
 services:
   postgres:
     image: postgres:16
+    restart: unless-stopped
     environment:
       POSTGRES_USER: mdm
       POSTGRES_PASSWORD: mdm
@@ -21,6 +23,7 @@ services:
   server:
     build:
       context: ..
+    restart: unless-stopped
     depends_on:
       postgres:
         condition: service_healthy

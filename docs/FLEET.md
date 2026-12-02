@@ -4,14 +4,15 @@ This is the checklist for getting 10+ real devices (laptops, VMs and Raspberry P
 
 ## 1. The server (once, about 15 minutes)
 
-Pick one always-on machine on the same network as the devices: a laptop, a VM or a small Linux box with Docker. All devices must be able to reach it on **TCP 8443**.
+Pick one always-on machine with Docker and the Compose plugin (`docker compose version` must work). It can be a laptop, a VM, a small Linux box or a cloud VM such as a DigitalOcean droplet. All devices must be able to reach it on **TCP 8443**. On a cloud VM, use its public IP below, allow 8443 in the provider's firewall, and don't leave the root key on it. A 1 GB droplet may run out of memory building the image, so add swap or use 2 GB.
 
 ```sh
 git clone https://github.com/mr-mish/linux-mdm && cd linux-mdm
 make build                                   # needs Go 1.24+, for mdmctl
 bin/mdmctl keys init --out deploy/keys       # then copy deploy/keys/root somewhere offline
+sudo chown -R 65532:65532 deploy/keys/server # the server container runs as uid 65532
 
-export MDM_PUBLIC_HOST=192.168.1.50          # the server's LAN IP (or a DNS name all devices resolve)
+export MDM_PUBLIC_HOST=192.168.1.50          # LAN IP, public IP (cloud VM) or a DNS name all devices resolve
 export MDM_ADMIN_TOKEN=$(openssl rand -hex 24)
 echo "$MDM_ADMIN_TOKEN"                      # keep it: it signs you in to the console
 docker compose -f deploy/docker-compose.yml up -d --build
@@ -69,6 +70,8 @@ More devices are fine. Enrolling the same machine twice isn't, so use one enroll
 
 | Symptom | Fix |
 |---|---|
+| Server container stops, log says `permission denied` on `/keys/...` | `sudo chown -R 65532:65532 deploy/keys/server`, then `up -d` again. On setups from before this fix, the data volume also needs it: `docker run --rm -v deploy_serverdata:/data busybox chown 65532:65532 /data`. |
+| `docker: unknown shorthand flag: 'f'` | The Compose plugin is missing: `sudo apt install docker-compose-v2` (Ubuntu) or `docker-compose-plugin` (Docker's repository). |
 | `could not reach https://...` | The device can't reach the server. Check the IP, port 8443 and the server's firewall: `curl -k https://IP:8443/healthz` must print `ok`. |
 | `server CA fingerprint ... does not match` | The enrollment string is from another server, or something on the network is intercepting HTTPS. Don't continue. Make a new string from the right server. |
 | `the server has no .deb for armhf` | 32-bit Pi OS. Reinstall with the 64-bit image. |
