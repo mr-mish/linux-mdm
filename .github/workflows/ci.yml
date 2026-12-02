@@ -120,6 +120,18 @@ jobs:
           scripts/ci-install-test.sh ubuntu:24.04 ubuntu:22.04 debian:12 fedora:41 debian:12@arm64
       - name: Server image builds (console and agent packages included)
         run: docker build -q -t linux-mdm-server:ci . && docker run --rm linux-mdm-server:ci --version
+      - name: Docker Compose stack starts as documented (FLEET.md)
+        run: |
+          bin/mdmctl keys init --out deploy/keys
+          sudo chown -R 65532:65532 deploy/keys/server
+          export MDM_PUBLIC_HOST=localhost MDM_ADMIN_TOKEN=ci-$(openssl rand -hex 12)
+          docker compose -f deploy/docker-compose.yml up -d --build --wait --wait-timeout 180 || true
+          for i in $(seq 60); do curl -fsk https://localhost:8443/healthz && break; sleep 2; done
+          curl -fsk https://localhost:8443/healthz || { docker compose -f deploy/docker-compose.yml logs; exit 1; }
+          curl -fsk -o /dev/null https://localhost:8443/install.sh
+          test "$(curl -fsk 'https://localhost:8443/downloads/latest?format=deb&arch=arm64')" = "mdm-agent_0.4.0_arm64.deb"
+          curl -fsk -H "Authorization: Bearer $MDM_ADMIN_TOKEN" https://localhost:8443/v1/admin/devices
+          docker compose -f deploy/docker-compose.yml down -v
       - uses: actions/upload-artifact@v4
         with:
           name: linux-mdm-binaries
