@@ -5,6 +5,7 @@ import Fleet from './views/Fleet.vue'
 import DeviceView from './views/Device.vue'
 import Profiles from './views/Profiles.vue'
 import Audit from './views/Audit.vue'
+import ProfileEditor from './views/ProfileEditor.vue'
 import './style.css'
 
 const router = createRouter({
@@ -14,6 +15,8 @@ const router = createRouter({
     { path: '/devices', component: Fleet },
     { path: '/devices/:id', component: DeviceView, props: true },
     { path: '/profiles', component: Profiles },
+    { path: '/profiles/new', component: ProfileEditor },
+    { path: '/profiles/edit/:name', component: ProfileEditor, props: true },
     { path: '/audit', component: Audit },
   ],
 })

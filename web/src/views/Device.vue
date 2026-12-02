@@ -52,6 +52,8 @@ async function run() {
 }
 
 const actionNames: Record<string, string> = { lock: 'Lock', reenroll: 'Re-enroll', retire: 'Retire' }
+import { domainTitle, useCatalog } from '../catalog'
+useCatalog()
 </script>
 
 <template>
@@ -117,7 +119,7 @@ const actionNames: Record<string, string> = { lock: 'Lock', reenroll: 'Re-enroll
         <thead><tr><th>Domain</th><th>Profile</th><th>Mode</th><th>Version</th><th>State</th><th>Detail</th></tr></thead>
         <tbody>
           <tr v-for="x in status?.declarations" :key="x.identifier">
-            <td><strong>{{ x.domain }}</strong><div class="muted mono">{{ x.identifier }}</div></td>
+            <td><strong>{{ domainTitle(x.domain) }}</strong><div class="muted mono">{{ x.domain }} · {{ x.profile }}</div></td>
             <td>{{ x.profile }}</td>
             <td>{{ x.enforcement }}</td>
             <td>v{{ x.version }}<span v-if="x.reported_version && x.reported_version !== x.version" class="muted"> (device on v{{ x.reported_version }})</span></td>

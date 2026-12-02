@@ -38,11 +38,13 @@ server admin (uses MDM_SERVER, MDM_ADMIN_TOKEN, MDM_CA_FILE):
   devices revoke DEVICE_ID
   devices action DEVICE_ID lock|reenroll|retire  queue a remote action [--wait]
   devices commands DEVICE_ID                     remote actions and their results
-  profile apply -f FILE.yaml                     create or update a profile
+  profile apply -f FILE.yaml                     create or update a profile (and assign it, if the file has assign_to)
+  profile export NAME                            print a profile as YAML
   profile assign NAME (--all | --device ID ...)  set who gets a profile
   profile unassign NAME
   profile list
   profile delete NAME
+  catalog list                                   every restriction domain and its settings
   audit list
 `
 
@@ -85,6 +87,10 @@ func main() {
 		devicesShow(args[0])
 	case "profile apply":
 		profileApply(args)
+	case "profile export":
+		profileExport(args)
+	case "catalog list":
+		catalogList()
 	case "profile assign":
 		profileAssign(args)
 	case "profile unassign":
@@ -183,13 +189,16 @@ func client() (*http.Client, string, string) {
 func call(method, path string, body, out any) {
 	c, srv, tok := client()
 	var r io.Reader
-	if body != nil {
+	ctype := "application/json"
+	if raw, ok := body.([]byte); ok {
+		r, ctype = bytes.NewReader(raw), "application/yaml"
+	} else if body != nil {
 		b, _ := json.Marshal(body)
 		r = bytes.NewReader(b)
 	}
 	req, _ := http.NewRequest(method, srv+path, r)
 	req.Header.Set("Authorization", "Bearer "+tok)
-	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Content-Type", ctype)
 	resp, err := c.Do(req)
 	if err != nil {
 		die("%v", err)

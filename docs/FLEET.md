@@ -66,6 +66,10 @@ More devices are fine. Enrolling the same machine twice isn't, so use one enroll
 - The baseline firewall keeps SSH (22/tcp) and 8443/tcp open and denies other inbound traffic. If you reach any VM on another port (RDP, VNC, a web app), add it to `allow:` before switching to `remediate`.
 - For the demo, make drift show up faster: on the devices you will tamper with, run `echo MDM_RECONCILE_INTERVAL=30s | sudo tee /etc/default/mdm-agent && sudo systemctl restart mdm-agent`. The default is 5 minutes.
 
+## Upgrading agents
+
+When the server gets a new agent version (for example 0.5.0, which adds the device restrictions), run the same install command on each device again. Any enrollment string from this server works, even a used one: the script checks the server, installs the newer package, keeps the enrollment and restarts the agent. Devices on an older agent report restrictions they don't know as `unsupported`.
+
 ## Troubleshooting
 
 | Symptom | Fix |

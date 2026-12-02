@@ -161,3 +161,19 @@ func (p *Plugin) Apply(ctx context.Context, raw json.RawMessage) plugin.Result {
 func (p *Plugin) StatusItems(context.Context) map[string]any {
 	return map[string]any{"os.family": p.M.Family}
 }
+
+// Remove uninstalls packages non-interactively.
+func (m *Manager) Remove(ctx context.Context, names ...string) error {
+	if len(names) == 0 {
+		return nil
+	}
+	switch m.Family {
+	case "debian":
+		_, err := m.Host.Run(ctx, []string{"DEBIAN_FRONTEND=noninteractive"}, "apt-get", append([]string{"remove", "-y", "-q"}, names...)...)
+		return err
+	case "fedora":
+		_, err := m.Host.Run(ctx, nil, "dnf", append([]string{"remove", "-y", "-q"}, names...)...)
+		return err
+	}
+	return fmt.Errorf("unsupported distribution family")
+}

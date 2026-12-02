@@ -21,6 +21,7 @@ import (
 
 	"github.com/mr-mish/linux-mdm/internal/agent"
 	"github.com/mr-mish/linux-mdm/internal/pki"
+	"github.com/mr-mish/linux-mdm/internal/plugins/registry"
 	"github.com/mr-mish/linux-mdm/internal/protocol"
 	"github.com/mr-mish/linux-mdm/internal/server"
 	"github.com/mr-mish/linux-mdm/internal/signing"
@@ -96,6 +97,13 @@ func (sh *shared) node(t *testing.T, notifier server.Notifier) *env {
 		Heartbeat:  200 * time.Millisecond,
 		Notifier:   notifier,
 		Logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
+		// test.* domains belong to the test plugin; the rest use the catalog.
+		ValidateSettings: func(domain string, settings json.RawMessage) error {
+			if strings.HasPrefix(domain, "test.") {
+				return nil
+			}
+			return registry.Validate(domain, settings)
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
