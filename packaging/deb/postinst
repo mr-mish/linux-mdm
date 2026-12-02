@@ -1,0 +1,11 @@
+#!/bin/sh
+set -e
+if [ "$1" = "configure" ] && [ -d /run/systemd/system ]; then
+	systemctl daemon-reload || true
+	# Upgrades restart a running agent; a fresh install waits for enrollment.
+	if [ -f /var/lib/linux-mdm/enrollment.json ]; then
+		systemctl enable mdm-agent.service >/dev/null 2>&1 || true
+		systemctl restart mdm-agent.service || true
+	fi
+fi
+exit 0

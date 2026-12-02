@@ -35,6 +35,7 @@ func main() {
 	keysDir := flag.String("keys-dir", env("MDM_KEYS_DIR", "/etc/linux-mdm-server/keys"), "directory with signing.key, signing.cert.json, root.pub.json (MDM_KEYS_DIR)")
 	adminToken := flag.String("admin-token", env("MDM_ADMIN_TOKEN", ""), "bearer token for the admin API (MDM_ADMIN_TOKEN)")
 	extraHosts := flag.String("extra-hosts", env("MDM_EXTRA_HOSTS", ""), "comma-separated extra DNS names/IPs for the server certificate (MDM_EXTRA_HOSTS)")
+	downloadsDir := flag.String("downloads-dir", env("MDM_DOWNLOADS_DIR", ""), "directory of agent .deb/.rpm packages served to devices for install.sh, e.g. dist/packages (MDM_DOWNLOADS_DIR)")
 	debug := flag.Bool("debug", os.Getenv("MDM_DEBUG") != "", "debug logging (MDM_DEBUG)")
 	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
@@ -48,13 +49,13 @@ func main() {
 		level = slog.LevelDebug
 	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
-	if err := run(log, *listen, *publicURL, *dbURL, *dataDir, *keysDir, *adminToken, *extraHosts); err != nil {
+	if err := run(log, *listen, *publicURL, *dbURL, *dataDir, *keysDir, *adminToken, *extraHosts, *downloadsDir); err != nil {
 		log.Error("server failed", "err", err)
 		os.Exit(1)
 	}
 }
 
-func run(log *slog.Logger, listen, publicURL, dbURL, dataDir, keysDir, adminToken, extraHosts string) error {
+func run(log *slog.Logger, listen, publicURL, dbURL, dataDir, keysDir, adminToken, extraHosts, downloadsDir string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -95,17 +96,18 @@ func run(log *slog.Logger, listen, publicURL, dbURL, dataDir, keysDir, adminToke
 		}
 	}
 	srv, err := server.New(server.Config{
-		PublicURL:  publicURL,
-		ExtraHosts: hosts,
-		AdminToken: adminToken,
-		Store:      st,
-		CA:         ca,
-		Signer:     k.Signer,
-		RootPublic: k.Root.PublicKey,
-		TenantID:   k.Root.TenantID,
-		Notifier:   notifier,
-		Console:    web.Console(),
-		Logger:     log,
+		PublicURL:    publicURL,
+		ExtraHosts:   hosts,
+		AdminToken:   adminToken,
+		Store:        st,
+		CA:           ca,
+		Signer:       k.Signer,
+		RootPublic:   k.Root.PublicKey,
+		TenantID:     k.Root.TenantID,
+		Notifier:     notifier,
+		Console:      web.Console(),
+		DownloadsDir: downloadsDir,
+		Logger:       log,
 	})
 	if err != nil {
 		return err
@@ -115,6 +117,6 @@ func run(log *slog.Logger, listen, publicURL, dbURL, dataDir, keysDir, adminToke
 		return err
 	}
 	log.Info("linux-mdm server listening", "addr", ln.Addr().String(), "public_url", publicURL, "version", version.Version,
-		"tenant", k.Root.TenantID, "signing_key", k.Signer.Cert.KeyID, "signing_key_expires", k.Signer.Cert.NotAfter, "ca_sha256", ca.Fingerprint(), "console", web.Console() != nil)
+		"tenant", k.Root.TenantID, "signing_key", k.Signer.Cert.KeyID, "signing_key_expires", k.Signer.Cert.NotAfter, "ca_sha256", ca.Fingerprint(), "console", web.Console() != nil, "downloads", downloadsDir)
 	return srv.Serve(ctx, ln)
 }

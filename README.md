@@ -2,7 +2,7 @@
 
 Declarative device management for Linux laptops, VMs and Raspberry Pis, in the spirit of Jamf Pro and Apple's Declarative Device Management. Admins describe desired state; each device reconciles itself and reports back.
 
-Status: **steps 1 to 3 of the demo plan**. Devices enroll, hold a live mTLS WebSocket connection, receive signed profiles the moment an admin changes them, enforce them (also offline), and report per-declaration status and inventory. Admins work from a web console or `mdmctl`, and can lock, re-enroll or retire a device remotely. Packaging and the 10-device fleet run come in step 4.
+Status: **all four steps of the demo plan**. Devices enroll, hold a live mTLS WebSocket connection, receive signed profiles the moment an admin changes them, enforce them (also offline), and report per-declaration status and inventory. Admins work from a web console or `mdmctl`, and can lock, re-enroll or retire a device remotely. Devices install from native .deb/.rpm packages with one command. See [docs/FLEET.md](docs/FLEET.md) to set up a real fleet and [docs/DEMO.md](docs/DEMO.md) for the demo script.
 
 ## Components
 
@@ -96,6 +96,18 @@ Actions are signed by the tenant signing key like profiles, checked against the 
 
 `make cross` produces static binaries for `linux/amd64` (laptops, VMs) and `linux/arm64` (Raspberry Pi 3/4/5 on 64-bit Raspberry Pi OS or Ubuntu) in `dist/`.
 
+`make packages` turns the agent into `mdm-agent` packages in `dist/packages`: `.deb` for Ubuntu, Debian and Raspberry Pi OS and `.rpm` for Fedora, each for amd64 and arm64. It needs `dpkg-deb` and `rpmbuild` (`apt install rpm` on Debian/Ubuntu). Set the version with `PKG_VERSION=...`. The packages install the binary and the systemd unit, restart an enrolled agent on upgrade, and keep the enrollment on removal.
+
+Start `mdm-server` with `--downloads-dir dist/packages` (the Docker image does this by itself) and devices install with one command, which the console's **Enroll a device** dialog shows ready to copy:
+
+```sh
+curl -fsSLk https://SERVER:8443/install.sh | sudo sh -s -- 'mdm1:...'
+```
+
+`install.sh` fetches the server CA and checks it against the fingerprint in the enrollment string before downloading anything else. It then picks the right package for the distro and CPU, installs it, enrolls and starts the service.
+
+The agent re-checks for drift every 5 minutes. Set `MDM_RECONCILE_INTERVAL=30s` in `/etc/default/mdm-agent` for a livelier demo.
+
 ## Tests
 
 ```sh
@@ -104,6 +116,8 @@ make test-pg    # same, plus the Postgres store (set MDM_TEST_DATABASE_URL)
 ```
 
 The end-to-end tests run the real server and agent over TLS: a 10-device mixed-distro, mixed-architecture fleet; push, drift and remediation; offline enforcement; conflict rejection; lock, re-enroll and retire (including an action queued while offline); and (with Postgres) two server nodes fanning out a change.
+
+CI also builds the packages and runs `scripts/ci-install-test.sh`. That script installs them with `install.sh` in Ubuntu 24.04, Ubuntu 22.04, Debian 12, Fedora 41 and arm64 Debian 12 containers (the last stands in for a Raspberry Pi). It then waits until every device is online and has reported every declaration.
 
 ## Layout
 
@@ -124,7 +138,9 @@ internal/
   osinfo/       OS facts (os-release, kernel, arch)
 web/            admin console (Vue 3 + TypeScript + Vite), embedded in mdm-server
 deploy/         docker-compose stack
-packaging/      systemd unit
+packaging/      systemd unit, deb maintainer scripts, rpm spec
+scripts/        package builders and the CI install test
+docs/           fleet setup guide and demo script
 ```
 
 ## Not in the demo yet
