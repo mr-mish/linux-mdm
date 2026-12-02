@@ -96,9 +96,18 @@ func TestPasswords(t *testing.T) {
 	}
 }
 
-// login runs pamtester for the "login" service: true if PAM accepts.
+// login runs pamtester against the shared auth stack the plugin changes
+// (system-auth on Fedora, common-auth on Debian): true if PAM accepts.
+// Container images may lack /etc/pam.d/login.
 func login(t *testing.T, user, password string) bool {
-	_, err := run(t, password+"\n", "pamtester", "login", user, "authenticate")
+	svc := "common-auth"
+	if family() == "fedora" {
+		svc = "system-auth"
+	}
+	out, err := run(t, password+"\n", "pamtester", svc, user, "authenticate")
+	if err != nil {
+		t.Logf("pamtester %s %s: %v %s", svc, user, err, strings.TrimSpace(out))
+	}
 	return err == nil
 }
 
@@ -168,7 +177,7 @@ func TestUpdates(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 	if family() == "fedora" {
-		out, _ := run(t, "", "sh", "-c", "ls /usr/lib/systemd/system/ | grep -i automatic")
+		out, _ := run(t, "", "sh", "-c", "rpm -q --whatprovides dnf-automatic; rpm -ql $(rpm -q --whatprovides dnf-automatic) | grep -iE 'systemd|timer'")
 		t.Logf("dnf automatic units: %s", out)
 		if !strings.Contains(out, "automatic.timer") {
 			t.Error("no dnf automatic timer installed")
