@@ -108,7 +108,7 @@ func (p *Plugin) stillLoaded(cs []class) []string {
 }
 
 func (p *Plugin) unitActive(ctx context.Context, unit string) bool {
-	if !p.Host.Has("systemctl") {
+	if !p.Host.Has("systemctl") || !sys.SystemdRunning(p.Host) {
 		return false
 	}
 	out, _ := p.Host.Run(ctx, nil, "systemctl", "is-active", unit)
@@ -143,7 +143,7 @@ func (p *Plugin) Apply(ctx context.Context, raw json.RawMessage) plugin.Result {
 		return plugin.Fail("write %s: %v", confPath, err)
 	}
 	for _, c := range cs {
-		if c.unit != "" && p.Host.Has("systemctl") {
+		if c.unit != "" && p.Host.Has("systemctl") && sys.SystemdRunning(p.Host) {
 			// The unit may not exist (no BlueZ installed); that's fine.
 			_, _ = p.Host.Run(ctx, nil, "systemctl", "disable", "--now", c.unit)
 		}

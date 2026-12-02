@@ -65,12 +65,9 @@ With Docker: `mdmctl keys init --out deploy/keys`, then
 
 A profile is a YAML file of configuration declarations plus an enforcement level: `report` only detects drift, `remediate` also fixes it. See [`examples/baseline.yaml`](examples/baseline.yaml).
 
-| Domain | What it manages | Notes |
-|---|---|---|
-| `security.firewall` | Firewall on, default-deny inbound, allowed ports | ufw on Debian/Ubuntu/Raspberry Pi OS (installed if missing), firewalld on Fedora. Keeps 22/tcp open by default. Rolls back if the server becomes unreachable after a change. |
-| `desktop.screenlock` | GNOME idle delay and screen lock, locked so users can't change them | System dconf database. Devices without GNOME report `unsupported`. |
-| `security.ssh` | Root login, password auth, X11 forwarding, max auth tries | Drop-in `00-linux-mdm.conf`, validated with `sshd -t` before reload; reverted if invalid. |
-| `packages.required` | Packages that must be installed | apt or dnf; per-family extras via `by_family`. |
+Fifteen domains cover the network, peripherals, the desktop, accounts and login, system hardening, software and compliance. [`docs/RESTRICTIONS.md`](docs/RESTRICTIONS.md) lists every setting, and [`examples/workstation-lockdown.yaml`](examples/workstation-lockdown.yaml) uses most of them. `mdmctl catalog list` prints them from a running server.
+
+Every domain has a catalog entry (labels, help, limits, a recommended starting value) in its plugin package, registered in [`internal/plugins/registry`](internal/plugins/registry/registry.go). The server publishes the catalog at `/v1/admin/catalog`, checks every profile against it when it is saved, and the console builds its forms from it.
 
 Each device reports every declaration as `applied`, `drifted`, `failed` or `unsupported` (with a reason), plus inventory items (OS, kernel, arch, firewall, SSH, GNOME) whenever they change and as a full snapshot daily. Two profiles that configure the same domain for the same device are rejected at assignment time.
 
@@ -78,7 +75,7 @@ Changes reach devices immediately: the server publishes over Postgres `LISTEN/NO
 
 ## Console
 
-`mdm-server` serves the admin console at `/`. It shows the fleet with live online state and per-device compliance, each device's declarations, inventory and action history, lets you edit and assign profiles (changes push within seconds), enroll new devices and read the audit log. It signs in with the admin token and keeps it only for the browser tab.
+`mdm-server` serves the admin console at `/`. It shows the fleet with live online state and per-device compliance, each device's declarations, inventory and action history, lets you build profiles from the restriction catalog with forms, or edit, upload and download them as YAML (the same format `mdmctl profile apply` reads), assign them (changes push within seconds), enroll new devices and read the audit log. It signs in with the admin token and keeps it only for the browser tab.
 
 For console development: `cd web && npm ci && MDM_SERVER=https://localhost:8443 npm run dev` proxies the API to a running server.
 

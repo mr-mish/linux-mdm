@@ -145,6 +145,32 @@ func (p *Plugin) pamFile() string {
 	return "/etc/pam.d/common-password"
 }
 
+// dictionaries are where cracklib keeps its word list (Debian, Fedora).
+var dictionaries = []string{"/var/cache/cracklib/cracklib_dict.pwd", "/usr/share/cracklib/pw_dict.pwd"}
+
+// needsDictionary reports whether pwquality will look words up: dictcheck
+// is on unless set to 0. Without the word list every password change
+// fails, so the plugin installs it.
+func needsDictionary(pp *parsed) bool {
+	return pp.s.DictionaryCheck == nil || *pp.s.DictionaryCheck
+}
+
+func (p *Plugin) hasDictionary() bool {
+	for _, d := range dictionaries {
+		if _, ok, _ := sys.ReadFileOr(p.Host.Path(d)); ok {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *Plugin) dictionaryPackage() string {
+	if p.M.Family == "fedora" {
+		return "cracklib-dicts"
+	}
+	return "cracklib-runtime"
+}
+
 func (p *Plugin) pamEnabled() bool {
 	c, _, _ := sys.ReadFileOr(p.Host.Path(p.pamFile()))
 	for _, l := range strings.Split(c, "\n") {
@@ -239,6 +265,9 @@ func (p *Plugin) Check(_ context.Context, raw json.RawMessage) plugin.Result {
 		if !p.pamEnabled() {
 			return plugin.Drift("pam_pwquality is not enabled in %s", p.pamFile())
 		}
+		if needsDictionary(pp) && !p.hasDictionary() {
+			return plugin.Drift("the password dictionary is missing, so password changes would fail (install %s)", p.dictionaryPackage())
+		}
 	}
 	if len(pp.aging) > 0 {
 		cur, _, _ := sys.ReadFileOr(p.Host.Path(loginDefsPath))
@@ -271,6 +300,11 @@ func (p *Plugin) Apply(ctx context.Context, raw json.RawMessage) plugin.Result {
 		if _, ok, _ := sys.ReadFileOr(p.Host.Path(pwqualityPath)); !ok || !p.pamEnabled() {
 			if err := p.installPwquality(ctx); err != nil {
 				return plugin.Fail("%v", err)
+			}
+		}
+		if needsDictionary(pp) && !p.hasDictionary() {
+			if err := p.M.Install(ctx, p.dictionaryPackage()); err != nil {
+				return plugin.Fail("install %s: %v", p.dictionaryPackage(), err)
 			}
 		}
 		cur, _, err := sys.ReadFileOr(p.Host.Path(pwqualityPath))

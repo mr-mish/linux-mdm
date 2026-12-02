@@ -134,8 +134,8 @@ func (p *Plugin) problem(ctx context.Context, w want) string {
 }
 
 func (p *Plugin) supported() *plugin.Result {
-	if !p.Host.Has("systemctl") {
-		r := plugin.NotSupported("systemd is not available")
+	if !p.Host.Has("systemctl") || !sys.SystemdRunning(p.Host) {
+		r := plugin.NotSupported("systemd is not running")
 		return &r
 	}
 	return nil

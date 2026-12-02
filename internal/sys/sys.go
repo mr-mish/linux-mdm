@@ -122,3 +122,10 @@ func ReadFileOr(path string) (string, bool, error) {
 	}
 	return string(b), err == nil, err
 }
+
+// SystemdRunning reports whether systemd is the running init system, as
+// sd_booted(3) checks. Containers often have systemctl but no systemd.
+func SystemdRunning(h Host) bool {
+	st, err := os.Stat(h.Path("/run/systemd/system"))
+	return err == nil && st.IsDir()
+}

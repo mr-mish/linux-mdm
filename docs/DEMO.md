@@ -7,6 +7,7 @@ The story: one admin, a mixed Linux fleet of laptops, VMs and Raspberry Pis on U
 - The fleet is set up as in [FLEET.md](FLEET.md): 10+ devices online, the `baseline` profile assigned to all in **report** mode.
 - One spare device or VM that is **not** enrolled yet, with `curl` installed (for scene 2).
 - On two devices you will tamper with (one Ubuntu GNOME laptop, one Fedora VM): `MDM_RECONCILE_INTERVAL=30s` is set as described in FLEET.md.
+- All agents on 0.5.0 or later (FLEET.md, "Upgrading agents"), and a local test account on the Ubuntu laptop for the lockout (`sudo adduser testuser`).
 - Browser open on the console and signed in. A terminal open on the Ubuntu laptop and the Fedora VM.
 
 ## 1. The fleet at a glance (1 min)
@@ -40,6 +41,14 @@ In **Profiles → baseline**, switch Enforcement to **remediate** and click **Sa
 > "The change is pushed to every online device immediately. No polling."
 
 Watch **Devices**: drifted counts drop and devices turn compliant over the next 10–60 seconds (installing packages takes longest).
+
+## 4b. Lock devices down (2 min)
+
+Open **Profiles → New profile**, name it `lockdown`, keep **Report only**, and click **Add a restriction**. Add **Peripherals** (USB storage is already ticked), **Login lockout** and **Login banner**. Each one starts from a recommended setting. Assign it to **All devices** and **Save and push**.
+
+> "Every restriction is a form with plain-language settings. The same profile is a YAML file for people who prefer code."
+
+Click the **YAML** tab to show the same profile as a file, and **Download YAML**. Back on **Devices**, open one: the new restrictions show what would change. Switch the profile to **Enforce** and save. On the Ubuntu laptop, try to log in five times with a wrong password for a test account (not your own) at the console or with `su - testuser`: the account locks. It unlocks after 15 minutes, or right away with `sudo faillock --user testuser --reset`.
 
 ## 5. Drift and self-healing (2 min)
 

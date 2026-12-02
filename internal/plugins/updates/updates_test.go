@@ -21,6 +21,7 @@ func write(f *sys.Fake, p, c string) {
 
 func TestDebian(t *testing.T) {
 	f := sys.NewFake(t, "dpkg-query", "apt-get", "systemctl")
+	os.MkdirAll(f.Path("/run/systemd/system"), 0o755)
 	write(f, "/etc/os-release", "ID=debian\n")
 	installed, enabled := false, true
 	f.On("dpkg-query", func([]string) (string, error) {
@@ -68,6 +69,7 @@ func TestDebian(t *testing.T) {
 
 func TestFedoraFindsDnf5Timer(t *testing.T) {
 	f := sys.NewFake(t, "rpm", "dnf", "systemctl")
+	os.MkdirAll(f.Path("/run/systemd/system"), 0o755)
 	write(f, "/etc/os-release", "ID=fedora\n")
 	enabled := false
 	f.On("systemctl list-unit-files", func(a []string) (string, error) {

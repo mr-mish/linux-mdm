@@ -29,7 +29,11 @@ func host(t *testing.T, family string) *sys.Fake {
 
 func TestInstallsPwqualityAndSetsPolicy(t *testing.T) {
 	f := host(t, "debian")
-	f.On("apt-get install", func([]string) (string, error) {
+	f.On("apt-get install", func(a []string) (string, error) {
+		if a[len(a)-1] == "cracklib-runtime" {
+			os.MkdirAll(f.Path("/var/cache/cracklib"), 0o755)
+			return "", os.WriteFile(f.Path(dictionaries[0]), nil, 0o644)
+		}
 		// The package ships the config and enables itself in PAM.
 		os.MkdirAll(f.Path("/etc/pam.d"), 0o755)
 		os.WriteFile(f.Path(pwqualityPath), []byte("# minlen = 8\n"), 0o644)
@@ -65,6 +69,9 @@ func TestInstallsPwqualityAndSetsPolicy(t *testing.T) {
 	}
 	if strings.Join(chaged, ",") != "mike" {
 		t.Errorf("chage ran for %v, want only mike (root, system and password-less accounts are skipped)", chaged)
+	}
+	if !f.Ran("apt-get install -y -q --no-install-recommends cracklib-runtime") {
+		t.Error("the cracklib dictionary wasn't installed")
 	}
 	if r := p.Remove(ctx); r.State != plugin.OK {
 		t.Fatal(r)

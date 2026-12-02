@@ -108,6 +108,9 @@ func (p *Plugin) installed(ctx context.Context) bool {
 // timer returns the systemd timer that runs updates, or "" if none is
 // installed.
 func (p *Plugin) timer(ctx context.Context) string {
+	if !sys.SystemdRunning(p.Host) {
+		return ""
+	}
 	if p.M.Family == "debian" {
 		return aptTimer
 	}
@@ -148,6 +151,9 @@ func (p *Plugin) Check(ctx context.Context, raw json.RawMessage) plugin.Result {
 		}
 	}
 	if s.Automatic {
+		if !sys.SystemdRunning(p.Host) {
+			return plugin.Result{State: plugin.OK, Reason: "systemd isn't running, so the update timer wasn't checked"}
+		}
 		if t == "" {
 			return plugin.Drift("no automatic update timer is installed")
 		}

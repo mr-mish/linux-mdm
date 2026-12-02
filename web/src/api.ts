@@ -72,9 +72,55 @@ export interface Profile {
 }
 
 export interface ConfigDeclaration {
-  identifier: string
+  identifier?: string
   domain: string
   settings: unknown
+}
+
+export type FieldType = 'bool' | 'int' | 'string' | 'text' | 'list' | 'map' | 'object'
+
+export interface CatalogField {
+  key: string
+  type: FieldType
+  label: string
+  help?: string
+  tristate?: boolean
+  min?: number
+  max?: number
+  unit?: string
+  options?: { value: string; label: string }[]
+  pattern?: string
+  pattern_help?: string
+  placeholder?: string
+  suggestions?: string[]
+  fields?: CatalogField[]
+  required?: boolean
+  advanced?: boolean
+}
+
+export interface CatalogDomain {
+  domain: string
+  title: string
+  category: string
+  summary: string
+  platforms?: string
+  on_retire?: string
+  fields: CatalogField[]
+  recommended: Record<string, unknown>
+}
+
+export interface Catalog {
+  categories: string[]
+  domains: CatalogDomain[]
+}
+
+// ProfileFile is a profile as the YAML file describes it.
+export interface ProfileFile {
+  name: string
+  enforcement: string
+  assign_to?: string[]
+  declarations: ConfigDeclaration[]
+  targets?: string[]
 }
 
 export interface AuditEntry {
@@ -115,14 +161,20 @@ let memoryToken: string | null = getToken()
 
 export const unauthorized = new EventTarget()
 
-async function call<T>(method: string, path: string, body?: unknown, token = memoryToken): Promise<T> {
+// Raw marks a request body that is sent as text (YAML), not JSON.
+class Raw {
+  constructor(public text: string) {}
+}
+
+async function send(method: string, path: string, body?: unknown, token = memoryToken): Promise<Response> {
+  const isRaw = body instanceof Raw
   const res = await fetch(path, {
     method,
     headers: {
       Authorization: `Bearer ${token ?? ''}`,
-      ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+      ...(body !== undefined ? { 'Content-Type': isRaw ? 'application/yaml' : 'application/json' } : {}),
     },
-    body: body !== undefined ? JSON.stringify(body) : undefined,
+    body: body === undefined ? undefined : isRaw ? (body as Raw).text : JSON.stringify(body),
   })
   if (res.status === 401) {
     unauthorized.dispatchEvent(new Event('unauthorized'))
@@ -139,8 +191,17 @@ async function call<T>(method: string, path: string, body?: unknown, token = mem
     }
     throw new ApiError(res.status, code, message)
   }
+  return res
+}
+
+async function call<T>(method: string, path: string, body?: unknown, token = memoryToken): Promise<T> {
+  const res = await send(method, path, body, token)
   if (res.status === 204) return undefined as T
   return (await res.json()) as T
+}
+
+async function text(method: string, path: string, body?: unknown): Promise<string> {
+  return (await send(method, path, body)).text()
 }
 
 export const api = {
@@ -160,4 +221,7 @@ export const api = {
   assign: (name: string, targets: string[]) =>
     call<Profile>('PUT', `/v1/admin/profiles/${encodeURIComponent(name)}/assignments`, { targets }),
   audit: () => call<AuditEntry[]>('GET', '/v1/admin/audit'),
+  catalog: () => call<Catalog>('GET', '/v1/admin/catalog'),
+  parseYAML: (yaml: string) => call<ProfileFile>('POST', '/v1/admin/profiles/yaml/parse', new Raw(yaml)),
+  renderYAML: (p: ProfileFile) => text('POST', '/v1/admin/profiles/yaml/render', p),
 }

@@ -16,6 +16,7 @@ var ctx = context.Background()
 
 func TestBlockAndUnload(t *testing.T) {
 	f := sys.NewFake(t, "modprobe", "systemctl")
+	os.MkdirAll(f.Path("/run/systemd/system"), 0o755)
 	os.MkdirAll(filepath.Join(f.Root, "proc"), 0o755)
 	mods := filepath.Join(f.Root, "proc/modules")
 	os.WriteFile(mods, []byte("usb_storage 81920 0 - Live 0x0\nuas 32768 0 - Live 0x0\next4 1 1 - Live 0x0\n"), 0o644)

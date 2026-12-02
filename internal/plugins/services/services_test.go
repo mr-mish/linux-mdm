@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"testing"
 
 	"github.com/mr-mish/linux-mdm/internal/plugin"
@@ -13,6 +14,7 @@ var ctx = context.Background()
 
 func TestDisableAndMask(t *testing.T) {
 	f := sys.NewFake(t, "systemctl")
+	os.MkdirAll(f.Path("/run/systemd/system"), 0o755)
 	state := map[string][2]string{ // unit -> enabled, active
 		"cups.service":         {"enabled", "active"},
 		"avahi-daemon.service": {"enabled", "active"},
