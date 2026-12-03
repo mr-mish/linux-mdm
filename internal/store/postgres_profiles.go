@@ -102,7 +102,7 @@ func (p *Postgres) PutProfile(ctx context.Context, tenantID string, pr *Profile)
 	if err != nil {
 		return err
 	}
-	pr.Targets = got.Targets
+	pr.Targets, pr.Exclusions = got.Targets, got.Exclusions
 	return nil
 }
 
@@ -143,18 +143,22 @@ func (p *Postgres) loadProfiles(ctx context.Context, tenantID, name string) ([]P
 		}
 	}
 	rows.Close()
-	rows, err = p.Pool.Query(ctx, `SELECT profile_name, target FROM assignments WHERE tenant_id = $1 AND ($2 = '' OR profile_name = $2) ORDER BY target`, tenantID, name)
+	rows, err = p.Pool.Query(ctx, `SELECT profile_name, kind, target FROM assignments WHERE tenant_id = $1 AND ($2 = '' OR profile_name = $2) ORDER BY target`, tenantID, name)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var pn, t string
-		if err := rows.Scan(&pn, &t); err != nil {
+		var pn, kind, t string
+		if err := rows.Scan(&pn, &kind, &t); err != nil {
 			return nil, err
 		}
 		if i, ok := idx[pn]; ok {
-			out[i].Targets = append(out[i].Targets, t)
+			if kind == "exclusion" {
+				out[i].Exclusions = append(out[i].Exclusions, t)
+			} else {
+				out[i].Targets = append(out[i].Targets, t)
+			}
 		}
 	}
 	return out, rows.Err()
@@ -182,7 +186,7 @@ func (p *Postgres) DeleteProfile(ctx context.Context, tenantID, name string) err
 	return p.exec1(ctx, `DELETE FROM profiles WHERE tenant_id = $1 AND name = $2`, tenantID, name)
 }
 
-func (p *Postgres) SetAssignments(ctx context.Context, tenantID, profile string, targets []string) error {
+func (p *Postgres) SetAssignments(ctx context.Context, tenantID, profile string, scope Scope) error {
 	tx, err := p.Pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -198,9 +202,11 @@ func (p *Postgres) SetAssignments(ctx context.Context, tenantID, profile string,
 	if _, err := tx.Exec(ctx, `DELETE FROM assignments WHERE tenant_id = $1 AND profile_name = $2`, tenantID, profile); err != nil {
 		return err
 	}
-	for _, t := range targets {
-		if _, err := tx.Exec(ctx, `INSERT INTO assignments (tenant_id, profile_name, target) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`, tenantID, profile, t); err != nil {
-			return err
+	for kind, list := range map[string][]string{"target": scope.Targets, "exclusion": scope.Exclusions} {
+		for _, t := range list {
+			if _, err := tx.Exec(ctx, `INSERT INTO assignments (tenant_id, profile_name, kind, target) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`, tenantID, profile, kind, t); err != nil {
+				return err
+			}
 		}
 	}
 	return tx.Commit(ctx)
@@ -208,11 +214,21 @@ func (p *Postgres) SetAssignments(ctx context.Context, tenantID, profile string,
 
 func (p *Postgres) DeviceDeclarations(ctx context.Context, tenantID, deviceID string) ([]AssignedDeclaration, error) {
 	rows, err := p.Pool.Query(ctx, `
-		SELECT DISTINCT d.identifier, d.type, d.version, d.payload, d.server_token, pr.name, pr.enforcement
+		WITH member_of AS (
+			SELECT 'group:' || group_name AS target FROM device_group_members WHERE tenant_id = $1 AND device_id = $2
+		), in_scope AS (
+			SELECT a.profile_name FROM assignments a
+			WHERE a.tenant_id = $1 AND a.kind = 'target'
+			  AND (a.target = 'all' OR a.target = $2 OR a.target IN (SELECT target FROM member_of))
+			EXCEPT
+			SELECT a.profile_name FROM assignments a
+			WHERE a.tenant_id = $1 AND a.kind = 'exclusion'
+			  AND (a.target = 'all' OR a.target = $2 OR a.target IN (SELECT target FROM member_of))
+		)
+		SELECT d.identifier, d.type, d.version, d.payload, d.server_token, pr.name, pr.enforcement
 		FROM declarations d
 		JOIN profiles pr ON pr.tenant_id = d.tenant_id AND pr.name = d.profile_name
-		JOIN assignments a ON a.tenant_id = pr.tenant_id AND a.profile_name = pr.name
-		WHERE d.tenant_id = $1 AND (a.target = 'all' OR a.target = $2)
+		WHERE d.tenant_id = $1 AND pr.name IN (SELECT profile_name FROM in_scope)
 		ORDER BY d.identifier`, tenantID, deviceID)
 	if err != nil {
 		return nil, err

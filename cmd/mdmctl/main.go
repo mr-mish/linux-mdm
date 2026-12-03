@@ -40,11 +40,22 @@ server admin (uses MDM_SERVER, MDM_ADMIN_TOKEN, MDM_CA_FILE):
   devices commands DEVICE_ID                     remote actions and their results
   profile apply -f FILE.yaml                     create or update a profile (and assign it, if the file has assign_to)
   profile export NAME                            print a profile as YAML
-  profile assign NAME (--all | --device ID ...)  set who gets a profile
+  profile assign NAME [--all] [--group NAME ...] [--device ID ...]
+               [--exclude-group NAME ...] [--exclude-device ID ...]
+                                                 set who gets a profile
   profile unassign NAME
   profile list
   profile delete NAME
   catalog list                                   every restriction domain and its settings
+  group list
+  group show NAME                                criteria and members
+  group apply -f FILE.yaml                       create or update a static or smart group
+  group delete NAME
+  attribute list                                 extension attributes
+  attribute apply -f FILE.yaml                   create or update an extension attribute
+  attribute set DEVICE NAME VALUE                set a text or pop-up attribute on a device
+  attribute delete NAME
+  inventory fields                               fields smart group criteria can use
   audit list
 `
 
@@ -109,6 +120,39 @@ func main() {
 		fmt.Printf("Deleted profile %s.\n", args[0])
 	case "audit list":
 		auditList()
+	case "group list":
+		groupList()
+	case "group show":
+		if len(args) != 1 {
+			die("usage: mdmctl group show NAME")
+		}
+		groupShow(args[0])
+	case "group apply":
+		groupApply(args)
+	case "group delete":
+		if len(args) != 1 {
+			die("usage: mdmctl group delete NAME")
+		}
+		call("DELETE", "/v1/admin/groups/"+args[0], nil, nil)
+		fmt.Printf("Deleted group %s.\n", args[0])
+	case "attribute list":
+		attributeList()
+	case "attribute apply":
+		attributeApply(args)
+	case "attribute set":
+		if len(args) != 3 {
+			die("usage: mdmctl attribute set DEVICE NAME VALUE")
+		}
+		call("PUT", "/v1/admin/devices/"+args[0]+"/attributes/"+args[1], server.AttributeValueRequest{Value: args[2]}, nil)
+		fmt.Printf("Set %s on %s.\n", args[1], args[0])
+	case "attribute delete":
+		if len(args) != 1 {
+			die("usage: mdmctl attribute delete NAME")
+		}
+		call("DELETE", "/v1/admin/attributes/"+args[0], nil, nil)
+		fmt.Printf("Deleted attribute %s.\n", args[0])
+	case "inventory fields":
+		inventoryFields()
 	default:
 		fmt.Fprint(os.Stderr, usageText)
 		os.Exit(2)

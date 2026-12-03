@@ -28,6 +28,7 @@ type Profile struct {
 	Enforcement  string                    `json:"enforcement"`
 	Declarations []declaration.Declaration `json:"declarations"`
 	Targets      []string                  `json:"targets"`
+	Exclusions   []string                  `json:"exclusions"`
 	UpdatedAt    time.Time                 `json:"updated_at"`
 }
 

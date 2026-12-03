@@ -204,3 +204,25 @@ type RenewRequest struct {
 type RenewResponse struct {
 	Certificate []byte `json:"certificate"`
 }
+
+// KindExtensionAttributes marks the management declaration that carries
+// extension attribute scripts. The agent runs each script now and then
+// and reports its result as the status item "ea.<name>".
+const KindExtensionAttributes = "extension-attributes"
+
+// AttributeScripts is the payload of that declaration.
+type AttributeScripts struct {
+	Kind string `json:"kind"`
+	// IntervalSeconds is how often each script runs; a changed script
+	// runs at once.
+	IntervalSeconds int               `json:"interval_seconds"`
+	Attributes      []AttributeScript `json:"attributes"`
+}
+
+// AttributeScript is one extension attribute the agent computes.
+type AttributeScript struct {
+	Name           string `json:"name"`
+	DataType       string `json:"data_type"`
+	Script         string `json:"script"`
+	TimeoutSeconds int    `json:"timeout_seconds"`
+}

@@ -23,6 +23,7 @@ func (s *Server) buildBundle(ctx context.Context, tenantID, deviceID string) (*p
 	if err != nil {
 		return nil, "", err
 	}
+	decls, _ = resolveDomainConflicts(decls)
 	b := protocol.Bundle{
 		Manifest: declaration.Manifest{TenantID: tenantID, DeviceID: deviceID, IssuedAt: time.Now().Unix(), Declarations: []declaration.Ref{}},
 		Items:    []protocol.BundleItem{},
@@ -101,6 +102,10 @@ func (s *Server) handleStatus(ctx context.Context, deviceID string, raw json.Raw
 		if err := s.cfg.Store.PutStatusItems(ctx, deviceID, items); err != nil {
 			s.log.Error("store status items", "device", deviceID, "err", err)
 		}
+	}
+	if len(r.Items) > 0 || len(r.Declarations) > 0 {
+		// Inventory or compliance changed: smart groups may move.
+		s.refreshGroups(ctx, deviceID)
 	}
 	if len(r.Declarations) > 0 {
 		st := make([]store.DeclarationStatus, 0, len(r.Declarations))

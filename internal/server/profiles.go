@@ -7,9 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
-	"slices"
-	"sort"
-	"strings"
 
 	"github.com/mr-mish/linux-mdm/internal/declaration"
 	"github.com/mr-mish/linux-mdm/internal/store"
@@ -30,9 +27,11 @@ type ConfigDeclaration struct {
 }
 
 // AssignRequest is the body of PUT /v1/admin/profiles/{name}/assignments.
+// The profile applies to every device matched by a target and not matched
+// by an exclusion. Entries are "all", device IDs or "group:<name>".
 type AssignRequest struct {
-	// Targets are device IDs, or "all".
-	Targets []string `json:"targets"`
+	Targets    []string `json:"targets"`
+	Exclusions []string `json:"exclusions,omitempty"`
 }
 
 var (
@@ -51,47 +50,6 @@ func domainOf(d declaration.Declaration) string {
 	}
 	_ = json.Unmarshal(d.Payload, &p)
 	return p.Domain
-}
-
-// checkConflicts implements the conflict rule: two profiles that can land
-// on the same device must not configure the same domain. Conflicts are
-// surfaced to the admin instead of being resolved silently.
-func checkConflicts(profiles []store.Profile) error {
-	overlap := func(a, b []string) bool {
-		if len(a) == 0 || len(b) == 0 {
-			return false
-		}
-		if slices.Contains(a, store.AssignAll) || slices.Contains(b, store.AssignAll) {
-			return true
-		}
-		for _, t := range a {
-			if slices.Contains(b, t) {
-				return true
-			}
-		}
-		return false
-	}
-	var problems []string
-	for i := range profiles {
-		for j := i + 1; j < len(profiles); j++ {
-			a, b := profiles[i], profiles[j]
-			if !overlap(a.Targets, b.Targets) {
-				continue
-			}
-			for _, da := range a.Declarations {
-				for _, db := range b.Declarations {
-					if dom := domainOf(da); dom != "" && dom == domainOf(db) {
-						problems = append(problems, fmt.Sprintf("%s is configured by both %q and %q", dom, a.Name, b.Name))
-					}
-				}
-			}
-		}
-	}
-	if len(problems) > 0 {
-		sort.Strings(problems)
-		return fmt.Errorf("conflict: %s", strings.Join(slices.Compact(problems), "; "))
-	}
-	return nil
 }
 
 // withChange returns all profiles with one replaced or added.
@@ -168,14 +126,14 @@ func (s *Server) handlePutProfile(w http.ResponseWriter, r *http.Request) {
 		p.Declarations = append(p.Declarations, d)
 	}
 	if cur, err := s.cfg.Store.GetProfile(r.Context(), s.cfg.TenantID, name); err == nil {
-		p.Targets = cur.Targets
+		p.Targets, p.Exclusions = cur.Targets, cur.Exclusions
 	}
 	all, err := s.withChange(r.Context(), p)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "internal", "could not load profiles")
 		return
 	}
-	if err := checkConflicts(all); err != nil {
+	if err := s.checkConflicts(r.Context(), all); err != nil {
 		writeErr(w, http.StatusConflict, "conflict", err.Error())
 		return
 	}
@@ -202,15 +160,18 @@ func (s *Server) handleListProfiles(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "internal", "list failed")
 		return
 	}
-	if ps == nil {
-		ps = []store.Profile{}
+	out := []store.Profile{}
+	for _, p := range ps {
+		if !reservedProfile(p.Name) {
+			out = append(out, p)
+		}
 	}
-	writeJSON(w, http.StatusOK, ps)
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) handleGetProfile(w http.ResponseWriter, r *http.Request) {
 	p, err := s.cfg.Store.GetProfile(r.Context(), s.cfg.TenantID, r.PathValue("name"))
-	if err != nil {
+	if err != nil || reservedProfile(p.Name) {
 		writeErr(w, http.StatusNotFound, "not_found", "profile not found")
 		return
 	}
@@ -219,6 +180,10 @@ func (s *Server) handleGetProfile(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleDeleteProfile(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
+	if reservedProfile(name) {
+		writeErr(w, http.StatusNotFound, "not_found", "profile not found")
+		return
+	}
 	if err := s.cfg.Store.DeleteProfile(r.Context(), s.cfg.TenantID, name); err != nil {
 		writeErr(w, http.StatusNotFound, "not_found", "profile not found")
 		return
@@ -235,35 +200,35 @@ func (s *Server) handleAssign(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "bad_request", "invalid JSON body")
 		return
 	}
-	for _, t := range req.Targets {
-		if t == store.AssignAll {
-			continue
-		}
-		if d, err := s.cfg.Store.GetDevice(r.Context(), t); err != nil || d.TenantID != s.cfg.TenantID {
-			writeErr(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("unknown device %q", t))
-			return
-		}
+	if reservedProfile(name) {
+		writeErr(w, http.StatusNotFound, "not_found", "profile not found")
+		return
+	}
+	scope := store.Scope{Targets: req.Targets, Exclusions: req.Exclusions}
+	if err := s.checkScope(r.Context(), scope); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
 	}
 	cur, err := s.cfg.Store.GetProfile(r.Context(), s.cfg.TenantID, name)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, "not_found", "profile not found")
 		return
 	}
-	cur.Targets = req.Targets
+	cur.Targets, cur.Exclusions = scope.Targets, scope.Exclusions
 	all, err := s.withChange(r.Context(), *cur)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "internal", "could not load profiles")
 		return
 	}
-	if err := checkConflicts(all); err != nil {
+	if err := s.checkConflicts(r.Context(), all); err != nil {
 		writeErr(w, http.StatusConflict, "conflict", err.Error())
 		return
 	}
-	if err := s.cfg.Store.SetAssignments(r.Context(), s.cfg.TenantID, name, req.Targets); err != nil {
+	if err := s.cfg.Store.SetAssignments(r.Context(), s.cfg.TenantID, name, scope); err != nil {
 		writeErr(w, http.StatusInternalServerError, "internal", "assign failed")
 		return
 	}
-	s.audit(r.Context(), "admin", "profile.assigned", name, map[string]any{"targets": req.Targets})
+	s.audit(r.Context(), "admin", "profile.assigned", name, map[string]any{"targets": req.Targets, "exclusions": req.Exclusions})
 	s.changed(r.Context())
 	cur, _ = s.cfg.Store.GetProfile(r.Context(), s.cfg.TenantID, name)
 	writeJSON(w, http.StatusOK, cur)
@@ -285,11 +250,15 @@ type DeclarationView struct {
 // DeviceStatusView is returned by GET /v1/admin/devices/{id}/status.
 type DeviceStatusView struct {
 	Device       DeviceView         `json:"device"`
+	Groups       []string           `json:"groups"`
 	Declarations []DeclarationView  `json:"declarations"`
 	Items        []store.StatusItem `json:"items"`
 }
 
-const statePending = "pending"
+const (
+	statePending  = "pending"
+	stateConflict = "conflict"
+)
 
 func (s *Server) handleDeviceStatus(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
@@ -304,6 +273,7 @@ func (s *Server) handleDeviceStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view := DeviceStatusView{Device: DeviceView{Device: *d, Online: s.hub.online(d.ID)}, Declarations: decls}
+	view.Groups = s.deviceGroups(ctx, d.ID)
 	view.Items, _ = s.cfg.Store.ListStatusItems(ctx, d.ID)
 	if view.Items == nil {
 		view.Items = []store.StatusItem{}
@@ -318,6 +288,7 @@ func (s *Server) declarationViews(ctx context.Context, d *store.Device) ([]Decla
 	if err != nil {
 		return nil, err
 	}
+	_, skipped := resolveDomainConflicts(want)
 	got, _ := s.cfg.Store.ListDeclarationStatus(ctx, d.ID)
 	reported := map[string]store.DeclarationStatus{}
 	for _, g := range got {
@@ -326,6 +297,14 @@ func (s *Server) declarationViews(ctx context.Context, d *store.Device) ([]Decla
 	out := []DeclarationView{}
 	for _, a := range want {
 		v := DeclarationView{Identifier: a.Identifier, Domain: domainOf(a.Declaration), Profile: a.Profile, Enforcement: a.Enforcement, Version: a.Version, State: statePending}
+		if reservedProfile(a.Profile) {
+			continue
+		}
+		if why, ok := skipped[a.Identifier]; ok {
+			v.State, v.Reason = stateConflict, why
+			out = append(out, v)
+			continue
+		}
 		if rep, ok := reported[a.Identifier]; ok {
 			v.ReportedVersion, v.UpdatedAt = rep.Version, rep.UpdatedAt.UTC().Format("2006-01-02T15:04:05Z")
 			if rep.Version == a.Version {

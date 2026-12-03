@@ -20,14 +20,18 @@ import (
 )
 
 // ProfileFile is a profile as admins write it in YAML, for mdmctl and the
-// console. AssignTo lists "all", device hostnames or device IDs.
+// console. AssignTo and Exclude list "all", "group:<name>", device
+// hostnames or device IDs.
 type ProfileFile struct {
 	Name         string              `yaml:"name" json:"name"`
 	Enforcement  string              `yaml:"enforcement,omitempty" json:"enforcement"`
 	AssignTo     []string            `yaml:"assign_to,omitempty" json:"assign_to,omitempty"`
+	Exclude      []string            `yaml:"exclude,omitempty" json:"exclude,omitempty"`
 	Declarations []ConfigDeclaration `yaml:"-" json:"declarations"`
-	// Targets are AssignTo resolved to device IDs ("all" stays).
-	Targets []string `yaml:"-" json:"targets,omitempty"`
+	// Targets and Exclusions are AssignTo and Exclude resolved to device
+	// IDs ("all" and groups stay).
+	Targets    []string `yaml:"-" json:"targets,omitempty"`
+	Exclusions []string `yaml:"-" json:"exclusions,omitempty"`
 }
 
 type fileDeclaration struct {
@@ -40,6 +44,7 @@ type fileDoc struct {
 	Name         string            `yaml:"name"`
 	Enforcement  string            `yaml:"enforcement"`
 	AssignTo     yaml.Node         `yaml:"assign_to"`
+	Exclude      yaml.Node         `yaml:"exclude"`
 	Declarations []fileDeclaration `yaml:"declarations"`
 }
 
@@ -73,16 +78,12 @@ func ParseProfileYAML(b []byte, validate func(string, json.RawMessage) error) (*
 	default:
 		return nil, fmt.Errorf("enforcement must be report or remediate")
 	}
-	switch doc.AssignTo.Kind {
-	case 0:
-	case yaml.ScalarNode:
-		pf.AssignTo = []string{doc.AssignTo.Value}
-	case yaml.SequenceNode:
-		if err := doc.AssignTo.Decode(&pf.AssignTo); err != nil {
-			return nil, fmt.Errorf("line %d: assign_to must be all or a list of devices", doc.AssignTo.Line)
-		}
-	default:
-		return nil, fmt.Errorf("line %d: assign_to must be all or a list of devices", doc.AssignTo.Line)
+	var err error
+	if pf.AssignTo, err = scopeList(&doc.AssignTo, "assign_to"); err != nil {
+		return nil, err
+	}
+	if pf.Exclude, err = scopeList(&doc.Exclude, "exclude"); err != nil {
+		return nil, err
 	}
 	lines := declarationLines(&root)
 	seen := map[string]bool{}
@@ -112,6 +113,24 @@ func ParseProfileYAML(b []byte, validate func(string, json.RawMessage) error) (*
 		pf.Declarations = append(pf.Declarations, ConfigDeclaration{Identifier: d.Identifier, Domain: d.Domain, Settings: settings})
 	}
 	return pf, nil
+}
+
+// scopeList reads assign_to or exclude: one entry or a list.
+func scopeList(n *yaml.Node, key string) ([]string, error) {
+	var out []string
+	switch n.Kind {
+	case 0:
+	case yaml.ScalarNode:
+		out = []string{n.Value}
+	case yaml.SequenceNode:
+		if err := n.Decode(&out); err == nil {
+			break
+		}
+		fallthrough
+	default:
+		return nil, fmt.Errorf("line %d: %s must be all, group:NAME, a device, or a list of them", n.Line, key)
+	}
+	return out, nil
 }
 
 // declarationLines returns the line of each item under "declarations".
@@ -213,6 +232,10 @@ func RenderProfileYAML(pf *ProfileFile) ([]byte, error) {
 		an, _ := value(toAny(pf.AssignTo), nil)
 		doc.Content = append(doc.Content, scalar("assign_to"), an)
 	}
+	if len(pf.Exclude) > 0 {
+		xn, _ := value(toAny(pf.Exclude), nil)
+		doc.Content = append(doc.Content, scalar("exclude"), xn)
+	}
 	decls := &yaml.Node{Kind: yaml.SequenceNode}
 	for _, d := range pf.Declarations {
 		item := &yaml.Node{Kind: yaml.MappingNode}
@@ -258,8 +281,9 @@ func toAny(ss []string) []any {
 	return out
 }
 
-// resolveTargets turns hostnames or device IDs into device IDs.
-func (s *Server) resolveTargets(ctx context.Context, names []string) ([]string, error) {
+// resolveTargets turns hostnames or device IDs into device IDs; "all"
+// and "group:<name>" stay as they are.
+func (s *Server) resolveTargets(ctx context.Context, key string, names []string) ([]string, error) {
 	if len(names) == 0 {
 		return nil, nil
 	}
@@ -273,6 +297,13 @@ func (s *Server) resolveTargets(ctx context.Context, names []string) ([]string, 
 			out = append(out, n)
 			continue
 		}
+		if g, ok := store.GroupName(n); ok {
+			if _, err := s.cfg.Store.GetGroup(ctx, s.cfg.TenantID, g); err != nil {
+				return nil, fmt.Errorf("%s: no group %q", key, g)
+			}
+			out = append(out, n)
+			continue
+		}
 		var match []string
 		for _, d := range devs {
 			if d.RevokedAt == nil && (d.ID == n || strings.EqualFold(d.Hostname, n)) {
@@ -281,11 +312,11 @@ func (s *Server) resolveTargets(ctx context.Context, names []string) ([]string, 
 		}
 		switch len(match) {
 		case 0:
-			return nil, fmt.Errorf("assign_to: no device %q", n)
+			return nil, fmt.Errorf("%s: no device %q", key, n)
 		case 1:
 			out = append(out, match[0])
 		default:
-			return nil, fmt.Errorf("assign_to: %d devices are called %q; use their IDs", len(match), n)
+			return nil, fmt.Errorf("%s: %d devices are called %q; use their IDs", key, len(match), n)
 		}
 	}
 	slices.Sort(out)
@@ -332,7 +363,11 @@ func (s *Server) handleParseYAML(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
-	if pf.Targets, err = s.resolveTargets(r.Context(), pf.AssignTo); err != nil {
+	if pf.Targets, err = s.resolveTargets(r.Context(), "assign_to", pf.AssignTo); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+	if pf.Exclusions, err = s.resolveTargets(r.Context(), "exclude", pf.Exclude); err != nil {
 		writeErr(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
@@ -350,6 +385,9 @@ func (s *Server) handleRenderYAML(w http.ResponseWriter, r *http.Request) {
 	if len(pf.AssignTo) == 0 {
 		pf.AssignTo = s.hostnames(r.Context(), pf.Targets)
 	}
+	if len(pf.Exclude) == 0 {
+		pf.Exclude = s.hostnames(r.Context(), pf.Exclusions)
+	}
 	out, err := RenderProfileYAML(&pf)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, "bad_request", err.Error())
@@ -365,7 +403,11 @@ func (s *Server) handleExportYAML(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "not_found", "profile not found")
 		return
 	}
-	pf := ProfileFile{Name: p.Name, Enforcement: p.Enforcement, AssignTo: s.hostnames(r.Context(), p.Targets)}
+	if reservedProfile(p.Name) {
+		writeErr(w, http.StatusNotFound, "not_found", "profile not found")
+		return
+	}
+	pf := ProfileFile{Name: p.Name, Enforcement: p.Enforcement, AssignTo: s.hostnames(r.Context(), p.Targets), Exclude: s.hostnames(r.Context(), p.Exclusions)}
 	for _, d := range p.Declarations {
 		var payload struct {
 			Domain   string          `json:"domain"`

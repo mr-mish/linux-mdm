@@ -75,7 +75,7 @@ func TestParseErrorsNameTheLine(t *testing.T) {
 		"name: x\ndeclarations:\n  - domain: no.such\n": "unknown domain",
 		"name: x\nenforcement: maybe\n":                 "enforcement must be report or remediate",
 		"name: x\ndeclarations:\n  - settings: {}\n":    "domain is required",
-		"name: x\nassign_to: {a: b}\n":                  "assign_to must be all or a list",
+		"name: x\nassign_to: {a: b}\n":                  "assign_to must be all, group:NAME, a device",
 		"name: x\ndeclarations:\n - domain: system.updates\n   settings: {automatic_security_updates: true}\n - domain: system.updates\n": "appears twice",
 	}
 	for in, want := range cases {

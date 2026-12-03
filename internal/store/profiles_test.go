@@ -78,20 +78,20 @@ func testProfiles(t *testing.T, s Store) {
 	if got, _ := s.DeviceDeclarations(ctx, tenant, dev.ID); len(got) != 0 {
 		t.Fatalf("unassigned device has declarations: %v", got)
 	}
-	if err := s.SetAssignments(ctx, tenant, "baseline", []string{AssignAll}); err != nil {
+	if err := s.SetAssignments(ctx, tenant, "baseline", Scope{Targets: []string{AssignAll}}); err != nil {
 		t.Fatal(err)
 	}
 	got, err := s.DeviceDeclarations(ctx, tenant, dev.ID)
 	if err != nil || len(got) != 2 || got[0].Enforcement != EnforceRemediate || got[0].Profile != "baseline" {
 		t.Fatalf("assigned declarations: %+v %v", got, err)
 	}
-	if err := s.SetAssignments(ctx, tenant, "baseline", []string{"someone-else"}); err != nil {
+	if err := s.SetAssignments(ctx, tenant, "baseline", Scope{Targets: []string{"someone-else"}}); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := s.DeviceDeclarations(ctx, tenant, dev.ID); len(got) != 0 {
 		t.Fatal("device still assigned after reassignment")
 	}
-	if err := s.SetAssignments(ctx, tenant, "missing", []string{AssignAll}); !errors.Is(err, ErrNotFound) {
+	if err := s.SetAssignments(ctx, tenant, "missing", Scope{Targets: []string{AssignAll}}); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("assign missing profile: %v", err)
 	}
 	pr, err := s.GetProfile(ctx, tenant, "baseline")
