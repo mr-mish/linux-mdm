@@ -15,6 +15,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -216,6 +217,24 @@ func TestEnrollConnectRevoke(t *testing.T) {
 	}
 	if got := strings.Join(actions, ","); got != "device.revoked,device.enrolled,enrollment_token.created" {
 		t.Fatalf("audit actions: %s", got)
+	}
+
+	// Enrolling again is refused while the state looks live, and starts
+	// over once the agent has marked it revoked, keeping the old state.
+	if _, err := agent.Enroll(ctx, e.token(t), dir, info("pi-1", "debian", "arm64")()); err == nil || !strings.Contains(err.Error(), "already enrolled") {
+		t.Fatalf("re-enroll over live state: %v", err)
+	}
+	if err := agent.MarkRevoked(dir); err != nil {
+		t.Fatal(err)
+	}
+	again, err := agent.Enroll(ctx, e.token(t), dir, info("pi-1", "debian", "arm64")())
+	if err != nil || again.DeviceID == enr.DeviceID || agent.IsRevoked(dir) {
+		t.Fatalf("re-enroll after revoke: %+v %v", again, err)
+	}
+	if old, _ := filepath.Glob(dir + ".revoked-*"); len(old) != 1 {
+		t.Fatalf("old state not kept aside: %v", old)
+	} else {
+		t.Cleanup(func() { os.RemoveAll(old[0]) })
 	}
 }
 

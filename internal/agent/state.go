@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/mr-mish/linux-mdm/internal/pki"
 	"github.com/mr-mish/linux-mdm/internal/signing"
@@ -68,6 +69,21 @@ func LoadIdentity(dir string) (*Identity, error) {
 }
 
 // IsEnrolled reports whether dir holds an enrollment.
+// RevokedFile marks a state directory whose device the server revoked.
+const RevokedFile = "revoked"
+
+// MarkRevoked records that the server revoked this device, so a later
+// enrollment replaces the state instead of refusing.
+func MarkRevoked(dir string) error {
+	return os.WriteFile(filepath.Join(dir, RevokedFile), []byte(time.Now().UTC().Format(time.RFC3339)+"\n"), 0o600)
+}
+
+// IsRevoked says whether the server revoked the enrolled device.
+func IsRevoked(dir string) bool {
+	_, err := os.Stat(filepath.Join(dir, RevokedFile))
+	return err == nil
+}
+
 func IsEnrolled(dir string) bool {
 	_, err := os.Stat(filepath.Join(dir, fileState))
 	return err == nil

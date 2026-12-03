@@ -10,6 +10,8 @@ Type=simple
 EnvironmentFile=-/etc/default/mdm-agent
 ExecStart=/usr/bin/mdm-agent run
 Restart=always
+# Exit code 3: the server revoked the device, and restarting cannot help.
+RestartPreventExitStatus=3
 RestartSec=5
 # The agent manages system configuration, so it runs as root, but the
 # rest of the system is locked down as far as that allows.
