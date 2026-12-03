@@ -59,6 +59,9 @@ type Engine struct {
 	Sessions    func() map[string]string
 	NetState    func() string
 	ConsoleUser func() string
+	// Network reports addresses and whether a wired connection is up, for
+	// policy network limits.
+	Network func() NetInfo
 	// EnrolledAt is when the device enrolled, for the enrollment trigger.
 	// Defaults to the time of the enrollment file in Dir.
 	EnrolledAt time.Time

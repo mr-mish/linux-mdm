@@ -142,7 +142,7 @@ export interface PolicyPackages {
 
 export interface PolicyScriptRef {
   name: string
-  priority: 'before' | 'after'
+  priority: 'before' | 'after' | 'reboot'
   parameters?: string[]
 }
 
@@ -159,6 +159,22 @@ export interface PolicySpec {
   maintenance?: { update_inventory?: boolean }
 }
 
+export interface PolicyRetry {
+  attempts: number
+  on: 'check_in' | 'trigger'
+}
+
+// PolicyLimits restrict when and where a policy runs, in device time.
+export interface PolicyLimits {
+  days?: string[]
+  start?: string
+  end?: string
+  wired_only?: boolean
+  networks?: string[]
+  active_from?: string
+  active_until?: string
+}
+
 export interface Policy {
   name: string
   enabled: boolean
@@ -169,6 +185,8 @@ export interface Policy {
   targets: string[]
   exclusions: string[]
   spec: PolicySpec
+  retry?: PolicyRetry
+  limits?: PolicyLimits
   version: number
   updated_at: string
   devices: number
@@ -182,6 +200,8 @@ export interface PolicyRequest extends PolicySpec {
   frequency: Frequency
   targets: string[]
   exclusions: string[]
+  retry?: PolicyRetry
+  limits?: PolicyLimits
 }
 
 export interface PolicyRun {
@@ -212,7 +232,7 @@ export interface ConfigDeclaration {
   settings: unknown
 }
 
-export type FieldType = 'bool' | 'int' | 'string' | 'text' | 'list' | 'map' | 'object'
+export type FieldType = 'bool' | 'int' | 'string' | 'text' | 'list' | 'map' | 'object' | 'rows'
 
 export interface CatalogField {
   key: string

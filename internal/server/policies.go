@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/netip"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -57,9 +58,11 @@ type PolicyRequest struct {
 	Triggers    []string `json:"triggers"`
 	CustomEvent string   `json:"custom_event"`
 	// Frequency defaults to once_per_computer.
-	Frequency  string   `json:"frequency"`
-	Targets    []string `json:"targets"`
-	Exclusions []string `json:"exclusions"`
+	Frequency  string                 `json:"frequency"`
+	Targets    []string               `json:"targets"`
+	Exclusions []string               `json:"exclusions"`
+	Retry      *protocol.PolicyRetry  `json:"retry,omitempty"`
+	Limits     *protocol.PolicyLimits `json:"limits,omitempty"`
 	store.PolicySpec
 }
 
@@ -139,6 +142,7 @@ func (s *Server) policyDeclarations(ctx context.Context, deviceID string) ([]dec
 			Kind: protocol.KindPolicy, Name: p.Name, Triggers: p.Triggers, CustomEvent: p.CustomEvent, Frequency: p.Frequency,
 			CheckInSeconds: int(s.cfg.CheckIn / time.Second),
 			Packages:       p.Spec.Packages, Files: p.Spec.Files, Maintenance: p.Spec.Maintenance,
+			Retry: p.Retry, Limits: p.Limits,
 		}
 		fl, err := s.cfg.Store.PolicyFlushes(ctx, s.cfg.TenantID, p.Name)
 		if err != nil {
@@ -379,8 +383,8 @@ func (s *Server) validatePolicy(ctx context.Context, req *PolicyRequest) error {
 		if ref.Priority == "" {
 			ref.Priority = protocol.PriorityAfter
 		}
-		if ref.Priority != protocol.PriorityBefore && ref.Priority != protocol.PriorityAfter {
-			return fmt.Errorf("script priority must be before or after, not %q", ref.Priority)
+		if ref.Priority != protocol.PriorityBefore && ref.Priority != protocol.PriorityAfter && ref.Priority != protocol.PriorityReboot {
+			return fmt.Errorf("script priority must be before, after or reboot, not %q", ref.Priority)
 		}
 		if len(ref.Parameters) > 8 {
 			return fmt.Errorf("script %s: at most 8 parameters ($4 to $11)", ref.Name)
@@ -404,6 +408,12 @@ func (s *Server) validatePolicy(ctx context.Context, req *PolicyRequest) error {
 			sp.Files = nil
 		}
 	}
+	if err := validateRetry(req); err != nil {
+		return err
+	}
+	if err := validateLimits(req); err != nil {
+		return err
+	}
 	// Hostnames are accepted and stored as device IDs.
 	var err error
 	if req.Targets, err = s.resolveTargets(ctx, "targets", req.Targets); err != nil {
@@ -413,6 +423,85 @@ func (s *Server) validatePolicy(ctx context.Context, req *PolicyRequest) error {
 		return err
 	}
 	return s.checkScope(ctx, store.Scope{Targets: req.Targets, Exclusions: req.Exclusions})
+}
+
+var weekdays = []string{"mon", "tue", "wed", "thu", "fri", "sat", "sun"}
+
+func validateRetry(req *PolicyRequest) error {
+	r := req.Retry
+	if r == nil || r.Attempts == 0 && r.On == "" {
+		req.Retry = nil
+		return nil
+	}
+	if r.Attempts < 1 || r.Attempts > 10 {
+		return errors.New("retry attempts must be between 1 and 10")
+	}
+	if r.On == "" {
+		r.On = protocol.RetryCheckIn
+	}
+	if r.On != protocol.RetryCheckIn && r.On != protocol.RetryTrigger {
+		return fmt.Errorf("retry on must be %s or %s, not %q", protocol.RetryCheckIn, protocol.RetryTrigger, r.On)
+	}
+	if req.Frequency == protocol.FrequencyOngoing {
+		return errors.New("an ongoing policy runs on every trigger anyway, so it has no retry")
+	}
+	return nil
+}
+
+func validateLimits(req *PolicyRequest) error {
+	l := req.Limits
+	if l == nil {
+		return nil
+	}
+	var days []string
+	for _, d := range l.Days {
+		d = strings.ToLower(strings.TrimSpace(d))
+		if len(d) > 3 {
+			d = d[:3]
+		}
+		if !slices.Contains(weekdays, d) {
+			return fmt.Errorf("%q is not a day (use %s)", d, strings.Join(weekdays, ", "))
+		}
+		if !slices.Contains(days, d) {
+			days = append(days, d)
+		}
+	}
+	slices.SortFunc(days, func(a, b string) int { return slices.Index(weekdays, a) - slices.Index(weekdays, b) })
+	if len(days) == 7 {
+		days = nil
+	}
+	l.Days = days
+	for _, t := range []*string{&l.Start, &l.End} {
+		if *t == "" {
+			continue
+		}
+		v, err := time.Parse("15:04", *t)
+		if err != nil {
+			return fmt.Errorf("%q is not a time of day like 18:30", *t)
+		}
+		*t = v.Format("15:04")
+	}
+	if l.Start != "" && l.Start == l.End {
+		return errors.New("the time limit starts and ends at the same time")
+	}
+	for i, n := range l.Networks {
+		pfx, err := netip.ParsePrefix(strings.TrimSpace(n))
+		if err != nil {
+			a, aerr := netip.ParseAddr(strings.TrimSpace(n))
+			if aerr != nil {
+				return fmt.Errorf("%q is not a network like 10.1.0.0/16", n)
+			}
+			pfx = netip.PrefixFrom(a, a.BitLen())
+		}
+		l.Networks[i] = pfx.Masked().String()
+	}
+	if !l.ActiveFrom.IsZero() && !l.ActiveUntil.IsZero() && !l.ActiveUntil.After(l.ActiveFrom) {
+		return errors.New("the policy expires before it becomes active")
+	}
+	if len(l.Days) == 0 && l.Start == "" && l.End == "" && !l.WiredOnly && len(l.Networks) == 0 && l.ActiveFrom.IsZero() && l.ActiveUntil.IsZero() {
+		req.Limits = nil
+	}
+	return nil
 }
 
 func (s *Server) policyView(ctx context.Context, p store.Policy, r *resolver) PolicyView {
@@ -468,6 +557,7 @@ func (s *Server) handlePutPolicy(w http.ResponseWriter, r *http.Request) {
 	p := store.Policy{
 		Name: name, Enabled: req.Enabled == nil || *req.Enabled, Category: req.Category, Triggers: req.Triggers, CustomEvent: req.CustomEvent,
 		Frequency: req.Frequency, Targets: nonNil(req.Targets), Exclusions: nonNil(req.Exclusions), Spec: req.PolicySpec,
+		Retry: req.Retry, Limits: req.Limits,
 	}
 	if err := s.cfg.Store.PutPolicy(ctx, s.cfg.TenantID, &p); err != nil {
 		writeErr(w, http.StatusInternalServerError, "internal", "save failed")
