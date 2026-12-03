@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -162,9 +163,12 @@ func TestPolicyFailureAndTriggers(t *testing.T) {
 	if len(runs) != 1 || runs[0].Status != protocol.RunFailed || !strings.Contains(runs[0].Output, "partial") || !strings.Contains(runs[0].Output, "exit status 3") {
 		t.Fatalf("failed run: %+v", runs)
 	}
-	// A failed run doesn't count: it runs again at the next login.
-	if runs := e.FirePolicies(ctx, protocol.TriggerLogin, "", "ann"); len(runs) != 1 {
-		t.Fatalf("failed policy did not retry: %+v", runs)
+	// Without retries, a failed run counts as a run, as in Jamf.
+	if runs := e.FirePolicies(ctx, protocol.TriggerLogin, "", "ann"); len(runs) != 0 {
+		t.Fatalf("failed policy ran again without retries: %+v", runs)
+	}
+	if runs := e.FirePolicies(ctx, protocol.TriggerLogin, "", "bob"); len(runs) != 1 {
+		t.Fatalf("policy did not run for another user: %+v", runs)
 	}
 	// Custom events match by name only.
 	if runs := e.FirePolicies(ctx, protocol.TriggerCustom, "other", ""); len(runs) != 0 {
@@ -223,5 +227,112 @@ func TestControlSocket(t *testing.T) {
 	}
 	if ev := <-e.pol.events; ev != "hi" {
 		t.Fatalf("queued event %q", ev)
+	}
+}
+
+func TestPolicyRetry(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "tries")
+	body := "echo x >> " + marker + "; [ $(wc -l < " + marker + ") -ge 3 ]"
+	e := policyEngine(t, sys.NewFake(t),
+		protocol.PolicyDeclaration{Name: "flaky", Triggers: []string{protocol.TriggerLogin}, Frequency: protocol.FrequencyOncePerComputer,
+			Retry:   &protocol.PolicyRetry{Attempts: 2, On: protocol.RetryCheckIn},
+			Scripts: []protocol.PolicyScript{{Name: "flaky", Priority: protocol.PriorityAfter, Body: body, TimeoutSeconds: 10}}},
+		protocol.PolicyDeclaration{Name: "hopeless", Triggers: []string{protocol.TriggerCheckIn}, Frequency: protocol.FrequencyDaily,
+			Retry: &protocol.PolicyRetry{Attempts: 1, On: protocol.RetryTrigger}, Files: &protocol.PolicyFiles{Command: "false"}},
+	)
+	ctx := context.Background()
+	runs := e.FirePolicies(ctx, protocol.TriggerLogin, "", "ann")
+	if len(runs) != 1 || runs[0].Status != protocol.RunFailed || !strings.Contains(runs[0].Output, "Attempt 1 of 3 failed; trying again at the next check-in") {
+		t.Fatalf("first attempt: %+v", runs)
+	}
+	// The check-in retries the login policy; "hopeless" fails twice and
+	// then waits a day.
+	runs = e.FirePolicies(ctx, protocol.TriggerCheckIn, "", "")
+	if len(runs) != 2 || runs[0].Policy != "flaky" || runs[0].Status != protocol.RunFailed || runs[1].Policy != "hopeless" {
+		t.Fatalf("second check-in: %+v", runs)
+	}
+	runs = e.FirePolicies(ctx, protocol.TriggerCheckIn, "", "")
+	if len(runs) != 2 || runs[0].Status != protocol.RunSucceeded || !strings.Contains(runs[1].Output, "Giving up after 2 attempts") {
+		t.Fatalf("third check-in: %+v", runs)
+	}
+	if runs := e.FirePolicies(ctx, protocol.TriggerCheckIn, "", ""); len(runs) != 0 {
+		t.Fatalf("ran after success / giving up: %+v", runs)
+	}
+	if en := e.loadLedger().Policies["flaky"]; en.Failures != 0 || en.LastSuccess.IsZero() {
+		t.Fatalf("ledger after success: %+v", en)
+	}
+}
+
+func TestPolicyLimits(t *testing.T) {
+	// Wednesday 2026-12-02, 14:30 local.
+	wed := time.Date(2026, 12, 2, 14, 30, 0, 0, time.Local)
+	net := func() NetInfo { return NetInfo{Addrs: []netip.Addr{netip.MustParseAddr("10.1.2.3")}} }
+	for _, c := range []struct {
+		l    protocol.PolicyLimits
+		want bool
+	}{
+		{protocol.PolicyLimits{}, true},
+		{protocol.PolicyLimits{Days: []string{"mon", "wed"}}, true},
+		{protocol.PolicyLimits{Days: []string{"sat", "sun"}}, false},
+		{protocol.PolicyLimits{Start: "09:00", End: "17:00"}, true},
+		{protocol.PolicyLimits{Start: "18:00", End: "06:00"}, false},
+		{protocol.PolicyLimits{Start: "14:00", End: "02:00"}, true},
+		{protocol.PolicyLimits{Start: "15:00"}, false},
+		{protocol.PolicyLimits{End: "15:00"}, true},
+		{protocol.PolicyLimits{ActiveFrom: wed.Add(time.Hour)}, false},
+		{protocol.PolicyLimits{ActiveUntil: wed}, false},
+		{protocol.PolicyLimits{ActiveFrom: wed.Add(-time.Hour), ActiveUntil: wed.Add(time.Hour)}, true},
+		{protocol.PolicyLimits{Networks: []string{"10.1.0.0/16"}}, true},
+		{protocol.PolicyLimits{Networks: []string{"192.168.0.0/16"}}, false},
+		{protocol.PolicyLimits{WiredOnly: true}, false},
+	} {
+		if got, why := allowed(&c.l, wed, net); got != c.want {
+			t.Errorf("%+v: allowed=%v (%s), want %v", c.l, got, why, c.want)
+		}
+	}
+	if ok, _ := allowed(&protocol.PolicyLimits{WiredOnly: true}, wed, nil); ok {
+		t.Error("network limit passed without network info")
+	}
+	// A policy outside its limits doesn't run and isn't marked as run.
+	e := policyEngine(t, sys.NewFake(t), protocol.PolicyDeclaration{Name: "weekend", Triggers: []string{protocol.TriggerCheckIn}, Frequency: protocol.FrequencyOncePerComputer,
+		Limits: &protocol.PolicyLimits{ActiveUntil: time.Now().Add(-time.Minute)}, Files: &protocol.PolicyFiles{Command: "true"}})
+	if runs := e.FirePolicies(context.Background(), protocol.TriggerCheckIn, "", ""); len(runs) != 0 {
+		t.Fatalf("expired policy ran: %+v", runs)
+	}
+}
+
+func TestRebootScripts(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "rebooted")
+	e := policyEngine(t, sys.NewFake(t), protocol.PolicyDeclaration{Name: "kernel", Triggers: []string{protocol.TriggerCheckIn}, Frequency: protocol.FrequencyOncePerComputer,
+		Scripts: []protocol.PolicyScript{
+			{Name: "now", Priority: protocol.PriorityAfter, Body: "true", TimeoutSeconds: 10},
+			{Name: "later", Priority: protocol.PriorityReboot, Body: "echo $3 > " + marker, TimeoutSeconds: 10},
+		}})
+	boot := "boot-1"
+	e.BootID = func() string { return boot }
+	ctx := context.Background()
+	runs := e.FirePolicies(ctx, protocol.TriggerCheckIn, "", "ann")
+	if len(runs) != 1 || !strings.Contains(runs[0].Output, "== Script later will run at the next startup") {
+		t.Fatalf("policy run: %+v", runs)
+	}
+	e.TakeReport()
+	e.runRebootScripts(ctx)
+	if _, err := os.Stat(marker); err == nil || e.TakeReport() != nil {
+		t.Fatal("reboot script ran before a reboot")
+	}
+	// The queue survives an agent restart.
+	e.pol.ledger = nil
+	boot = "boot-2"
+	e.runRebootScripts(ctx)
+	if b, _ := os.ReadFile(marker); string(b) != "ann\n" {
+		t.Fatalf("reboot script output: %q", b)
+	}
+	rep := e.TakeReport()
+	if rep == nil || len(rep.PolicyRuns) != 1 || rep.PolicyRuns[0].Trigger != protocol.TriggerStartup || rep.PolicyRuns[0].Status != protocol.RunSucceeded {
+		t.Fatalf("reboot run report: %+v", rep)
+	}
+	e.runRebootScripts(ctx)
+	if e.TakeReport() != nil || len(e.loadLedger().Reboot) != 0 {
+		t.Fatal("reboot script ran twice")
 	}
 }

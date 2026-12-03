@@ -63,6 +63,22 @@ function addEntry() {
   newVal.value = ''
 }
 
+// rows
+const rows = computed(() => (Array.isArray(props.modelValue) ? (props.modelValue as Record<string, unknown>[]) : []))
+function setRow(i: number, k: string, v: unknown) {
+  const next = rows.value.map((r) => ({ ...r }))
+  if (v === undefined) delete next[i][k]
+  else next[i][k] = v
+  set(next)
+}
+function addRow() {
+  set([...rows.value, {}])
+}
+function removeRow(i: number) {
+  const next = rows.value.filter((_, j) => j !== i)
+  set(next.length ? next : undefined)
+}
+
 // object
 function setSub(k: string, v: unknown) {
   const m = { ...((props.modelValue as Record<string, unknown>) ?? {}) }
@@ -134,6 +150,17 @@ function setSub(k: string, v: unknown) {
           <input v-model="newVal" placeholder="value" aria-label="New value" @keydown.enter.prevent="addEntry" />
           <button type="button" :disabled="!newKey.trim()" @click="addEntry">Add</button>
         </div>
+      </div>
+
+      <div v-else-if="field.type === 'rows'" class="rows-input">
+        <fieldset v-for="(row, i) in rows" :key="i" class="nested">
+          <legend class="small muted">
+            {{ i + 1 }}
+            <button type="button" class="link" :aria-label="`Remove entry ${i + 1} of ${field.label}`" @click="removeRow(i)">Remove</button>
+          </legend>
+          <FieldInput v-for="sub in field.fields" :key="sub.key" :field="sub" :id-prefix="`${id}-${i}`" :model-value="row[sub.key]" @update:model-value="(v) => setRow(i, sub.key, v)" />
+        </fieldset>
+        <button :id="id" type="button" :disabled="field.max !== undefined && rows.length >= field.max" @click="addRow">+ Add</button>
       </div>
 
       <fieldset v-else-if="field.type === 'object'" class="nested">

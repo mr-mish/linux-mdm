@@ -60,6 +60,16 @@ type policyFile struct {
 	Maintenance *struct {
 		UpdateInventory bool `yaml:"update_inventory"`
 	} `yaml:"maintenance"`
+	Retry  *protocol.PolicyRetry `yaml:"retry"`
+	Limits *struct {
+		Days        []string  `yaml:"days"`
+		Start       string    `yaml:"start"`
+		End         string    `yaml:"end"`
+		WiredOnly   bool      `yaml:"wired_only"`
+		Networks    []string  `yaml:"networks"`
+		ActiveFrom  time.Time `yaml:"active_from"`
+		ActiveUntil time.Time `yaml:"active_until"`
+	} `yaml:"limits"`
 }
 
 // yamlPath returns the -f argument, for resolving files next to it.
@@ -154,7 +164,10 @@ func policyApply(args []string) {
 	}
 	req := server.PolicyRequest{
 		Enabled: f.Enabled, Category: f.Category, Triggers: f.Triggers, CustomEvent: f.CustomEvent, Frequency: f.Frequency,
-		Targets: f.Scope.Targets, Exclusions: f.Scope.Exclusions,
+		Targets: f.Scope.Targets, Exclusions: f.Scope.Exclusions, Retry: f.Retry,
+	}
+	if l := f.Limits; l != nil {
+		req.Limits = &protocol.PolicyLimits{Days: l.Days, Start: l.Start, End: l.End, WiredOnly: l.WiredOnly, Networks: l.Networks, ActiveFrom: l.ActiveFrom, ActiveUntil: l.ActiveUntil}
 	}
 	for _, p := range f.Packages {
 		req.Packages = append(req.Packages, protocol.PolicyPackages{Action: p.Action, Names: p.Names, ByFamily: p.ByFamily})

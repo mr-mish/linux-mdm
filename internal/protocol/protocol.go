@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"github.com/mr-mish/linux-mdm/internal/declaration"
 	"strings"
+	"time"
 )
 
 // Version is the wire protocol version. The agent sends it in Hello and
@@ -258,7 +259,42 @@ const (
 const (
 	PriorityBefore = "before"
 	PriorityAfter  = "after"
+	// PriorityReboot scripts run at the device's next startup.
+	PriorityReboot = "reboot"
 )
+
+// Retry modes for a failed policy.
+const (
+	RetryCheckIn = "check_in" // at the next recurring check-in
+	RetryTrigger = "trigger"  // the next time one of the policy's triggers fires
+)
+
+// PolicyRetry tries a failed policy again. Without it, a failed run counts
+// as a run for the policy's frequency, as a successful one does.
+type PolicyRetry struct {
+	// Attempts is how many more times to try after the first failure (1-10).
+	Attempts int    `json:"attempts" yaml:"attempts"`
+	On       string `json:"on" yaml:"on"`
+}
+
+// PolicyLimits restrict when and where a policy runs. Days and times are
+// in the device's time zone.
+type PolicyLimits struct {
+	// Days the policy may run: mon, tue, wed, thu, fri, sat, sun. Empty
+	// means every day.
+	Days []string `json:"days,omitempty"`
+	// Start and End ("15:04") bound the time of day. End before Start
+	// spans midnight. Either may be empty.
+	Start string `json:"start,omitempty"`
+	End   string `json:"end,omitempty"`
+	// WiredOnly runs the policy only on a wired (Ethernet) connection.
+	WiredOnly bool `json:"wired_only,omitempty"`
+	// Networks (CIDR) the device must have an address in. Empty means any.
+	Networks []string `json:"networks,omitempty"`
+	// ActiveFrom and ActiveUntil bound the dates the policy runs at all.
+	ActiveFrom  time.Time `json:"active_from,omitzero"`
+	ActiveUntil time.Time `json:"active_until,omitzero"`
+}
 
 // PolicyDeclaration is the payload of a policy declaration. The server
 // resolves script references, so the agent gets everything it runs inside
@@ -278,6 +314,9 @@ type PolicyDeclaration struct {
 	// (once_per_user).
 	DoneUsers []string `json:"done_users,omitempty"`
 
+	Retry  *PolicyRetry  `json:"retry,omitempty"`
+	Limits *PolicyLimits `json:"limits,omitempty"`
+
 	Packages    []PolicyPackages `json:"packages,omitempty"`
 	Scripts     []PolicyScript   `json:"scripts,omitempty"`
 	Files       *PolicyFiles     `json:"files,omitempty"`
@@ -295,7 +334,7 @@ type PolicyPackages struct {
 // PolicyScript is a script from the library with this policy's values.
 type PolicyScript struct {
 	Name     string `json:"name"`
-	Priority string `json:"priority"` // before or after
+	Priority string `json:"priority"` // before, after or reboot
 	Body     string `json:"body"`
 	// Parameters are $4 to $11; empty strings keep their position.
 	Parameters     []string `json:"parameters,omitempty"`

@@ -71,6 +71,8 @@ Every domain has a catalog entry (labels, help, limits, a recommended starting v
 
 Each device reports every declaration as `applied`, `drifted`, `failed` or `unsupported` (with a reason), plus inventory items (OS, kernel, arch, firewall, SSH, GNOME) whenever they change and as a full snapshot daily. Two profiles that configure the same domain for the same device are rejected at assignment time.
 
+When an enforced profile leaves a device (unassigned, excluded, the device leaves a smart group, or the profile is deleted), the agent takes that domain's settings off again, as it does on retire: drop-in files are deleted and original files come back. Domains that only switch system state (firewall, packages, services, updates, compliance) stay as they are; each catalog entry says which. Report-only profiles never changed anything, so nothing is removed for them.
+
 ## Groups, scope and extension attributes
 
 A profile is assigned to **targets** and can leave out **exclusions**. Each is `all`, a device (hostname or ID) or `group:NAME`, and an exclusion always wins. In YAML these are `assign_to:` and `exclude:`; on the command line `mdmctl profile assign NAME --group G --exclude-group K --exclude-device HOST`.
@@ -90,8 +92,10 @@ A **script** lives in the library ([`examples/scripts`](examples/scripts)) with 
 A **policy** ([`examples/policies`](examples/policies)) is work the agent runs on its own when a trigger fires, as often as its frequency allows, scoped like a profile (targets, groups, exclusions):
 
 - **Triggers:** `check_in` (a timer, every 15 minutes by default; the server's `--check-in` sets 5m, 15m, 30m or 60m), `startup` (after a boot), `login` (a new logind user session, desktop or SSH), `network` (an address appears or goes away), `enrollment` (once, within a day of enrolling) and `custom` (`sudo mdm-agent policy --event NAME`; plain `mdm-agent policy` runs the check-in policies now, like `jamf policy`).
-- **Frequencies:** `once_per_computer` (the default), `once_per_user_per_computer`, `once_per_user` (across all devices), `daily`, `weekly`, `monthly` and `ongoing`. A failed run doesn't count, so it is tried again at the next trigger.
-- **Payloads**, run in this order: scripts marked `before`, packages to install or remove (with per-family names for Debian and Fedora), files and processes (kill by exact name, delete paths, run a command), scripts marked `after`, then maintenance (update inventory and extension attributes).
+- **Frequencies:** `once_per_computer` (the default), `once_per_user_per_computer`, `once_per_user` (across all devices), `daily`, `weekly`, `monthly` and `ongoing`. As in Jamf, a failed run counts as a run: a failed once-per-computer policy waits for a flush.
+- **Retry:** `retry: {attempts: 1-10, on: check_in | trigger}` tries a failed policy again at the next check-ins, or the next times it is triggered. The run log says which attempt failed and when the agent gives up.
+- **Limits:** `limits` restricts a policy to `days` (mon to sun), hours (`start`/`end` in device time; an end before the start spans midnight), `networks` (CIDR) or `wired_only`, and to dates between `active_from` and `active_until`. Outside them a trigger is ignored and the next trigger inside them runs the policy.
+- **Payloads**, run in this order: scripts marked `before`, packages to install or remove (with per-family names for Debian and Fedora), files and processes (kill by exact name, delete paths, run a command), scripts marked `after`, then maintenance (update inventory and extension attributes). Scripts marked `reboot` wait for the device's next startup and are reported as a separate startup run.
 
 Every run reports its status and output (up to 64 KB). `mdmctl policy runs NAME [--device DEVICE]` and the console's policy and device pages show them. `mdmctl policy flush NAME [--device DEVICE]` clears the history so a policy that ran once runs again. A script or group a policy uses can't be deleted, and changing a script reaches devices with its policies straight away.
 
@@ -164,6 +168,6 @@ docs/           fleet setup guide and demo script
 
 ## Not in the demo yet
 
-Deliberately deferred until after the 31 December demo: KMS/HSM for the signing key, Postgres row-level security (all tables are already tenant-scoped), activation predicates (assignment is server-side for now), agent self-update, staged rollouts, the scale-test harness, and USB/Snap/Flatpak/browser policies. Removing a declaration stops enforcing it but does not undo what it changed.
+Deliberately deferred until after the 31 December demo: KMS/HSM for the signing key, Postgres row-level security (all tables are already tenant-scoped), activation predicates (assignment is server-side for now), agent self-update, staged rollouts, the scale-test harness, and USB/Snap/Flatpak/browser policies.
 
 See the design spec for the full picture.
