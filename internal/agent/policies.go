@@ -57,6 +57,10 @@ type ledgerEntry struct {
 	// Users are the users the policy ran for (once per user frequencies).
 	Users      map[string]time.Time `json:"users,omitempty"`
 	Enrollment bool                 `json:"enrollment,omitempty"`
+	// DeferredSince is when the user first put the policy off;
+	// DeferredUntil is when to ask again.
+	DeferredSince time.Time `json:"deferred_since,omitzero"`
+	DeferredUntil time.Time `json:"deferred_until,omitzero"`
 }
 
 // rebootScript is a script with the "reboot" priority, waiting for the
@@ -332,8 +336,15 @@ func (e *Engine) firePolicies(ctx context.Context, trigger, event, user string, 
 			e.Log.Info("policy not run: outside its limits", "policy", p.Name, "trigger", trigger, "reason", why)
 			continue
 		}
+		if !selfService && !e.askUser(ctx, &p, en, user, now) {
+			continue
+		}
 		e.Log.Info("running policy", "policy", p.Name, "trigger", trigger, "user", user, "attempt", en.Failures+1)
 		run := e.runPolicy(ctx, &p, trigger, user)
+		en.DeferredSince, en.DeferredUntil = time.Time{}, time.Time{}
+		if ui := p.UserInteraction; ui != nil && ui.FinishMessage != "" && run.Status == protocol.RunSucceeded && user != "" && e.Prompt != nil {
+			e.Prompt.Notify(ctx, user, p.Name, ui.FinishMessage)
+		}
 		e.Log.Info("policy finished", "policy", p.Name, "status", run.Status)
 		finished := time.Unix(run.FinishedAt, 0)
 		counts := run.Status == protocol.RunSucceeded
@@ -366,6 +377,45 @@ func (e *Engine) firePolicies(ctx context.Context, trigger, event, user string, 
 	e.saveLedger()
 	e.reportRuns(runs)
 	return runs
+}
+
+// remindAfter is how long a deferred policy waits before asking again.
+const remindAfter = time.Hour
+
+// askTimeout is how long a question waits for an answer.
+const askTimeout = 5 * time.Minute
+
+// askUser shows the policy's message to the logged-in user and reports
+// whether to run now. A user can put the policy off until its deferral
+// time is used up; then it runs after a notice.
+func (e *Engine) askUser(ctx context.Context, p *policyItem, en *ledgerEntry, user string, now time.Time) bool {
+	ui := p.UserInteraction
+	if ui == nil || ui.Message == "" || user == "" || e.Prompt == nil {
+		return true
+	}
+	if now.Before(en.DeferredUntil) {
+		e.Log.Debug("policy deferred by the user", "policy", p.Name, "until", en.DeferredUntil)
+		return false
+	}
+	deadline := en.DeferredSince.Add(time.Duration(ui.DeferHours) * time.Hour)
+	if ui.DeferHours == 0 || (!en.DeferredSince.IsZero() && !now.Before(deadline)) {
+		e.Prompt.Notify(ctx, user, p.Name, ui.Message)
+		return true
+	}
+	if en.DeferredSince.IsZero() {
+		deadline = now.Add(time.Duration(ui.DeferHours) * time.Hour)
+	}
+	msg := ui.Message + "\n\nYou can put this off until " + deadline.Local().Format("Mon 2 Jan 15:04") + "."
+	runNow, shown := e.Prompt.Ask(ctx, user, p.Name, msg, "Run now", "Later", askTimeout)
+	if !shown || runNow {
+		return true
+	}
+	if en.DeferredSince.IsZero() {
+		en.DeferredSince = now
+	}
+	en.DeferredUntil = now.Add(remindAfter)
+	e.Log.Info("user put the policy off", "policy", p.Name, "user", user, "ask_again", en.DeferredUntil)
+	return false
 }
 
 // reportRuns queues runs for the next status report.

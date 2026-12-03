@@ -303,6 +303,19 @@ type SelfService struct {
 	Button string `json:"button,omitempty" yaml:"button"`
 }
 
+// PolicyUserInteraction tells the logged-in user about a policy run and
+// lets them put it off for a while.
+type PolicyUserInteraction struct {
+	// Message is shown before the policy runs. With DeferHours, the user
+	// can choose to run it later.
+	Message string `json:"message,omitempty" yaml:"message"`
+	// DeferHours is how long the user may keep putting the policy off
+	// (1-720); after that it runs without asking. 0 means no deferral.
+	DeferHours int `json:"defer_hours,omitempty" yaml:"defer_hours"`
+	// FinishMessage is shown after a successful run.
+	FinishMessage string `json:"finish_message,omitempty" yaml:"finish_message"`
+}
+
 // PolicyRetry tries a failed policy again. Without it, a failed run counts
 // as a run for the policy's frequency, as a successful one does.
 type PolicyRetry struct {
@@ -351,6 +364,8 @@ type PolicyDeclaration struct {
 	Retry       *PolicyRetry  `json:"retry,omitempty"`
 	Limits      *PolicyLimits `json:"limits,omitempty"`
 	SelfService *SelfService  `json:"self_service,omitempty"`
+	// UserInteraction prompts the logged-in user.
+	UserInteraction *PolicyUserInteraction `json:"user_interaction,omitempty"`
 
 	Packages    []PolicyPackages `json:"packages,omitempty"`
 	Scripts     []PolicyScript   `json:"scripts,omitempty"`

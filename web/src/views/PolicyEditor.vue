@@ -35,6 +35,10 @@ const killProcs = ref('')
 const updateInventory = ref(false)
 
 const selfService = ref<SelfService | undefined>()
+const startMessage = ref('')
+const deferHours = ref(0)
+const finishMessage = ref('')
+const deferChoices: [number, string][] = [[0, "Don't allow"], [1, 'Up to 1 hour'], [4, 'Up to 4 hours'], [8, 'Up to 8 hours'], [24, 'Up to 1 day'], [72, 'Up to 3 days'], [168, 'Up to 1 week']]
 const retryOn = ref<'' | 'check_in' | 'trigger'>('')
 const retryAttempts = ref(3)
 const days = ref<string[]>([])
@@ -107,6 +111,10 @@ onMounted(async () => {
       killProcs.value = (p.spec.files?.kill_processes ?? []).join('\n')
       updateInventory.value = !!p.spec.maintenance?.update_inventory
       selfService.value = p.self_service
+      startMessage.value = p.user_interaction?.message ?? ''
+      deferHours.value = p.user_interaction?.defer_hours ?? 0
+      finishMessage.value = p.user_interaction?.finish_message ?? ''
+      if (deferHours.value && !deferChoices.some(([h]) => h === deferHours.value)) deferChoices.push([deferHours.value, `Up to ${deferHours.value} hours`])
       retryOn.value = p.retry?.on ?? ''
       retryAttempts.value = p.retry?.attempts ?? 3
       const l = p.limits ?? {}
@@ -171,6 +179,10 @@ function request(): PolicyRequest {
     files: files.command || files.delete_files.length || files.kill_processes.length ? files : undefined,
     maintenance: updateInventory.value ? { update_inventory: true } : undefined,
     self_service: selfService.value,
+    user_interaction:
+      startMessage.value.trim() || finishMessage.value.trim()
+        ? { message: startMessage.value.trim(), defer_hours: startMessage.value.trim() ? deferHours.value : 0, finish_message: finishMessage.value.trim() }
+        : undefined,
     retry: retryOn.value && frequency.value !== 'ongoing' ? { on: retryOn.value, attempts: Number(retryAttempts.value) } : undefined,
     limits: {
       days: days.value.length ? dayNames.map(([d]) => d).filter((d) => days.value.includes(d)) : undefined,
@@ -343,6 +355,28 @@ async function flush() {
     </div>
 
     <SelfServiceFields v-model="selfService" kind="policy" :fallback-name="name" />
+
+    <div class="card">
+      <h2>User interaction</h2>
+      <p class="muted small" style="margin-top: 0">Shown to the user logged in at the device. Without one, or without a desktop, the policy runs without asking.</p>
+      <div class="grid-2" style="gap: 16px">
+        <div class="field">
+          <label for="pmsg">Message before it runs</label>
+          <textarea id="pmsg" v-model="startMessage" class="prose" style="min-height: 60px" placeholder="e.g. Firefox will close for an update." />
+        </div>
+        <div class="field">
+          <label for="pfinish">Message when it's done</label>
+          <textarea id="pfinish" v-model="finishMessage" class="prose" style="min-height: 60px" placeholder="e.g. Firefox is up to date." />
+        </div>
+        <div class="field" style="margin-bottom: 0">
+          <label for="pdefer">Let the user put it off</label>
+          <select id="pdefer" v-model.number="deferHours" :disabled="!startMessage.trim()" style="width: auto">
+            <option v-for="[h, l] in deferChoices" :key="h" :value="h">{{ l }}</option>
+          </select>
+          <p class="help">{{ deferHours && startMessage.trim() ? 'The user gets Run now and Later, is asked again an hour after Later, and once the time is up it runs after a notice.' : 'The message is a notice; the policy runs right away.' }}</p>
+        </div>
+      </div>
+    </div>
 
     <div class="card">
       <div class="row" style="justify-content: space-between">

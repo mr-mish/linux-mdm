@@ -59,6 +59,9 @@ type Engine struct {
 	Sessions    func() map[string]string
 	NetState    func() string
 	ConsoleUser func() string
+	// Prompt shows policy messages to the logged-in user; nil runs
+	// policies without asking.
+	Prompt Prompter
 	// Network reports addresses and whether a wired connection is up, for
 	// policy network limits.
 	Network func() NetInfo

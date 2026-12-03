@@ -336,3 +336,62 @@ func TestRebootScripts(t *testing.T) {
 		t.Fatal("reboot script ran twice")
 	}
 }
+
+type fakePrompter struct {
+	answers  []bool // answers to Ask, in order; none left means not shown
+	asked    []string
+	notified []string
+}
+
+func (f *fakePrompter) Ask(_ context.Context, user, title, msg, yes, no string, _ time.Duration) (bool, bool) {
+	f.asked = append(f.asked, user+": "+msg)
+	if len(f.answers) == 0 {
+		return false, false
+	}
+	a := f.answers[0]
+	f.answers = f.answers[1:]
+	return a, true
+}
+
+func (f *fakePrompter) Notify(_ context.Context, user, title, msg string) {
+	f.notified = append(f.notified, user+": "+msg)
+}
+
+func TestPolicyPromptAndDeferral(t *testing.T) {
+	e := policyEngine(t, sys.NewFake(t), protocol.PolicyDeclaration{Name: "upgrade", Triggers: []string{protocol.TriggerCheckIn}, Frequency: protocol.FrequencyOngoing,
+		UserInteraction: &protocol.PolicyUserInteraction{Message: "Firefox will restart.", DeferHours: 24, FinishMessage: "All done."},
+		Files:           &protocol.PolicyFiles{Command: "true"}})
+	fp := &fakePrompter{answers: []bool{false, true}}
+	e.Prompt = fp
+	ctx := context.Background()
+	// Nobody logged in: runs without asking.
+	if runs := e.FirePolicies(ctx, protocol.TriggerCheckIn, "", ""); len(runs) != 1 || len(fp.asked) != 0 {
+		t.Fatalf("no user: %+v %v", runs, fp.asked)
+	}
+	// The user says later: not run, and not asked again for an hour.
+	if runs := e.FirePolicies(ctx, protocol.TriggerCheckIn, "", "ann"); len(runs) != 0 || len(fp.asked) != 1 || !strings.Contains(fp.asked[0], "You can put this off until") {
+		t.Fatalf("deferred: %+v %v", runs, fp.asked)
+	}
+	if runs := e.FirePolicies(ctx, protocol.TriggerCheckIn, "", "ann"); len(runs) != 0 || len(fp.asked) != 1 {
+		t.Fatalf("asked again too soon: %+v %v", runs, fp.asked)
+	}
+	en := e.loadLedger().Policies["upgrade"]
+	since := en.DeferredSince
+	en.DeferredUntil = time.Now().Add(-time.Second)
+	// Asked again; "Run now" runs it and shows the finish message.
+	if runs := e.FirePolicies(ctx, protocol.TriggerCheckIn, "", "ann"); len(runs) != 1 || len(fp.asked) != 2 || len(fp.notified) != 1 || fp.notified[0] != "ann: All done." {
+		t.Fatalf("run now: %+v %v %v", runs, fp.asked, fp.notified)
+	}
+	if !en.DeferredSince.IsZero() || since.IsZero() {
+		t.Fatalf("deferral not reset: %+v", en)
+	}
+	// Once the deferral time is used up it runs after a notice.
+	en.DeferredSince = time.Now().Add(-25 * time.Hour)
+	if runs := e.FirePolicies(ctx, protocol.TriggerCheckIn, "", "ann"); len(runs) != 1 || len(fp.asked) != 2 || fp.notified[1] != "ann: Firefox will restart." {
+		t.Fatalf("deadline: %+v %v %v", runs, fp.asked, fp.notified)
+	}
+	// No dialog could be shown: runs.
+	if runs := e.FirePolicies(ctx, protocol.TriggerCheckIn, "", "ann"); len(runs) != 1 || len(fp.asked) != 3 {
+		t.Fatalf("not shown: %+v %v", runs, fp.asked)
+	}
+}

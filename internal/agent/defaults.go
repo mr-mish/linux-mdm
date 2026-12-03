@@ -76,6 +76,7 @@ func NewDefault(id *Identity, stateDir string, interval time.Duration, log *slog
 		NetState:    NetState,
 		ConsoleUser: ConsoleUser,
 		Network:     Network,
+		Prompt:      DesktopPrompter{},
 	})
 	if err != nil {
 		return nil, err
