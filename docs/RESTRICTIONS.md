@@ -21,6 +21,7 @@ Start a new profile in **report** mode: devices show what would change and chang
 | `system.updates` | Automatic updates | Daily security updates, optional restart, optional time. | unattended-upgrades, dnf-automatic |
 | `compliance.encryption` | Disk encryption check | Reports devices whose root file system (and optionally swap) isn't on LUKS. Can't fix it; those devices stay drifted. | All |
 | `security.mac` | SELinux and AppArmor | Requires SELinux enforcing (switches permissive to enforcing) or AppArmor enabled. | Fedora (SELinux), Debian family (AppArmor) |
+| `custom.settings` | Custom settings | Anything the other domains don't cover: whole files (with permissions), single `KEY=VALUE` lines in INI-style files (the rest of the file is kept), GNOME dconf keys with optional locks, Firefox policies (`/etc/firefox/policies/policies.json`) and Chrome/Chromium managed policies. The agent records what each file and key was before, and puts it back when an entry or the whole profile is removed. Agent state, `/proc`, `/sys`, `/dev` and `/run` are off limits. | All; GNOME keys where GNOME is installed |
 
 Each device reports every restriction as `applied`, `drifted`, `failed` or `unsupported`, with a reason. `unsupported` is expected where a device can't do something, for example GNOME restrictions on a headless Pi.
 

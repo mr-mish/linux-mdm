@@ -23,7 +23,8 @@ const summary = computed(() => {
     if (f.type === 'bool') {
       if (v === true) on.push(f.label)
       else if (f.tristate) on.push(`${f.label}: off`)
-    } else if (Array.isArray(v)) on.push(`${f.label}: ${v.join(', ')}`)
+    } else if (f.type === 'rows' && Array.isArray(v)) on.push(`${f.label}: ${v.length}`)
+    else if (Array.isArray(v)) on.push(`${f.label}: ${v.join(', ')}`)
     else if (typeof v === 'object') on.push(f.label)
     else if (f.type === 'text') on.push(f.label)
     else on.push(`${f.label}: ${f.options?.find((o) => o.value === v)?.label ?? v}${f.unit ? ` ${f.unit}` : ''}`)

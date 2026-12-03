@@ -23,6 +23,7 @@ const (
 	List   = "list"   // list of strings; Pattern applies to each item
 	Map    = "map"    // string keys to string values; Pattern applies to keys
 	Object = "object" // nested Fields
+	Rows   = "rows"   // list of objects, each with the nested Fields
 )
 
 // Option is one allowed value of a String field.
@@ -71,7 +72,7 @@ type Domain struct {
 }
 
 // Categories in display order.
-var Categories = []string{"Network", "Peripherals", "Desktop", "Accounts and login", "System hardening", "Software", "Compliance"}
+var Categories = []string{"Network", "Peripherals", "Desktop", "Accounts and login", "System hardening", "Software", "Compliance", "Custom"}
 
 // I is a helper for Min/Max.
 func I(v int64) *int64 { return &v }
@@ -206,6 +207,23 @@ func validateField(path string, f *Field, v any) error {
 			return fmt.Errorf("%s must be an object", path)
 		}
 		return validateObject(path+".", f.Fields, m)
+	case Rows:
+		items, ok := v.([]any)
+		if !ok {
+			return fmt.Errorf("%s must be a list", path)
+		}
+		if f.Max != nil && int64(len(items)) > *f.Max {
+			return fmt.Errorf("%s can have at most %d entries", path, *f.Max)
+		}
+		for i, it := range items {
+			m, ok := it.(map[string]any)
+			if !ok {
+				return fmt.Errorf("%s[%d] must be an object", path, i)
+			}
+			if err := validateObject(fmt.Sprintf("%s[%d].", path, i), f.Fields, m); err != nil {
+				return err
+			}
+		}
 	default:
 		return fmt.Errorf("%s: unknown field type %q", path, f.Type)
 	}
