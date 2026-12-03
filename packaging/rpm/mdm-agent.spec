@@ -17,10 +17,12 @@ enforces signed configuration profiles and reports status and inventory.
 %install
 install -Dm0755 %{src_dir}/mdm-agent %{buildroot}/usr/bin/mdm-agent
 install -Dm0644 %{src_dir}/mdm-agent.service %{buildroot}/usr/lib/systemd/system/mdm-agent.service
+install -Dm0644 %{src_dir}/linux-mdm-self-service.desktop %{buildroot}/usr/share/applications/linux-mdm-self-service.desktop
 
 %files
 /usr/bin/mdm-agent
 /usr/lib/systemd/system/mdm-agent.service
+/usr/share/applications/linux-mdm-self-service.desktop
 
 %post
 if [ -d /run/systemd/system ]; then

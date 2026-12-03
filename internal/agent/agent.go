@@ -40,6 +40,9 @@ type Agent struct {
 	Lock func(context.Context) error
 	// Control serves the local control socket (`mdm-agent policy`).
 	Control bool
+	// SelfServiceSocket is where users reach Self Service; empty turns it
+	// off.
+	SelfServiceSocket string
 	// Updater installs agent packages (remote "update_agent" action).
 	Updater *Updater
 
@@ -71,9 +74,13 @@ func (a *Agent) Run(ctx context.Context) error {
 		a.MaxBackoff = time.Minute
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	engineDone := make(chan struct{})
+	defer func() {
+		cancel()
+		<-engineDone // the engine stops writing before Run returns
+	}()
 	if a.Engine != nil {
-		go a.Engine.Run(ctx)
+		go func() { a.Engine.Run(ctx); close(engineDone) }()
 		if a.Control {
 			go func() {
 				if err := a.Engine.ServeControl(ctx); err != nil {
@@ -81,6 +88,15 @@ func (a *Agent) Run(ctx context.Context) error {
 				}
 			}()
 		}
+		if a.SelfServiceSocket != "" {
+			go func() {
+				if err := a.Engine.ServeSelfService(ctx, a.SelfServiceSocket); err != nil {
+					a.Log.Error("self service socket", "err", err)
+				}
+			}()
+		}
+	} else {
+		close(engineDone)
 	}
 	backoff := time.Second
 	for {

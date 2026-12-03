@@ -56,6 +56,10 @@ type Policy struct {
 	// where it may run at all.
 	Retry  *protocol.PolicyRetry  `json:"retry,omitempty"`
 	Limits *protocol.PolicyLimits `json:"limits,omitempty"`
+	// SelfService offers the policy in Self Service.
+	SelfService *protocol.SelfService `json:"self_service,omitempty"`
+	// UserInteraction prompts the user before and after a run.
+	UserInteraction *protocol.PolicyUserInteraction `json:"user_interaction,omitempty"`
 	// Version goes up whenever the policy changes, and never goes back,
 	// even if the policy is deleted and created again.
 	Version   uint64    `json:"version"`

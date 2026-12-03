@@ -31,7 +31,7 @@ func profileApply(args []string) {
 	var pf server.ProfileFile
 	call("POST", "/v1/admin/profiles/yaml/parse", b, &pf)
 	var p store.Profile
-	call("PUT", "/v1/admin/profiles/"+pf.Name, server.ProfileRequest{Enforcement: pf.Enforcement, Declarations: pf.Declarations}, &p)
+	call("PUT", "/v1/admin/profiles/"+pf.Name, server.ProfileRequest{Enforcement: pf.Enforcement, Declarations: pf.Declarations, SelfService: pf.SelfService}, &p)
 	if len(pf.AssignTo) > 0 {
 		call("PUT", "/v1/admin/profiles/"+pf.Name+"/assignments", server.AssignRequest{Targets: pf.Targets, Exclusions: pf.Exclusions}, &p)
 	}

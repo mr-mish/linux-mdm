@@ -49,6 +49,7 @@ export interface DeviceStatus {
   items: StatusItem[]
   groups: string[]
   policies?: DevicePolicy[]
+  self_service?: SelfServiceProfile[]
 }
 
 export interface Command {
@@ -96,6 +97,7 @@ export interface Profile {
   declarations: Declaration[]
   targets: string[]
   exclusions?: string[]
+  self_service?: SelfService
   updated_at: string
 }
 
@@ -184,6 +186,24 @@ export interface PolicySpec {
   maintenance?: { update_inventory?: boolean }
 }
 
+export interface SelfService {
+  name?: string
+  description?: string
+  category?: string
+  button?: string
+}
+
+export interface SelfServiceProfile extends SelfService {
+  profile: string
+  installed?: boolean
+}
+
+export interface PolicyUserInteraction {
+  message?: string
+  defer_hours?: number
+  finish_message?: string
+}
+
 export interface PolicyRetry {
   attempts: number
   on: 'check_in' | 'trigger'
@@ -212,6 +232,8 @@ export interface Policy {
   spec: PolicySpec
   retry?: PolicyRetry
   limits?: PolicyLimits
+  self_service?: SelfService
+  user_interaction?: PolicyUserInteraction
   version: number
   updated_at: string
   devices: number
@@ -227,6 +249,8 @@ export interface PolicyRequest extends PolicySpec {
   exclusions: string[]
   retry?: PolicyRetry
   limits?: PolicyLimits
+  self_service?: SelfService
+  user_interaction?: PolicyUserInteraction
 }
 
 export interface PolicyRun {
@@ -303,6 +327,7 @@ export interface ProfileFile {
   targets?: string[]
   exclude?: string[]
   exclusions?: string[]
+  self_service?: SelfService
 }
 
 export interface AuditEntry {
@@ -400,8 +425,8 @@ export const api = {
   enrollmentToken: (label: string) =>
     call<{ enrollment: string; expires_at: string }>('POST', '/v1/admin/enrollment-tokens', { label }),
   profiles: () => call<Profile[]>('GET', '/v1/admin/profiles'),
-  putProfile: (name: string, enforcement: string, declarations: ConfigDeclaration[]) =>
-    call<Profile>('PUT', `/v1/admin/profiles/${encodeURIComponent(name)}`, { enforcement, declarations }),
+  putProfile: (name: string, enforcement: string, declarations: ConfigDeclaration[], selfService?: SelfService) =>
+    call<Profile>('PUT', `/v1/admin/profiles/${encodeURIComponent(name)}`, { enforcement, declarations, self_service: selfService }),
   deleteProfile: (name: string) => call<void>('DELETE', `/v1/admin/profiles/${encodeURIComponent(name)}`),
   assign: (name: string, targets: string[], exclusions: string[] = []) =>
     call<Profile>('PUT', `/v1/admin/profiles/${encodeURIComponent(name)}/assignments`, { targets, exclusions }),

@@ -61,6 +61,23 @@ func waitBundle(t *testing.T, d *device, n int) {
 	t.Fatalf("device %s has %d configurations, want %d", d.id, count, n)
 }
 
+// waitValue waits for the device to apply value: the bundle arrives
+// before the engine has applied it.
+func waitValue(t *testing.T, d *device, want string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		v, _ := d.plugin.get()
+		if v == want {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s value %q, want %q", d.id, v, want)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
 func TestGroupsScopeAndAttributes(t *testing.T) {
 	e := newEnv(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
@@ -97,9 +114,7 @@ func TestGroupsScopeAndAttributes(t *testing.T) {
 	waitBundle(t, lab1, 1)
 	waitBundle(t, lab2, 0)
 	waitBundle(t, office, 0)
-	if v, _ := lab1.plugin.get(); v != "lab" {
-		t.Fatalf("lab-1 value %q", v)
-	}
+	waitValue(t, lab1, "lab")
 	var st server.DeviceStatusView
 	e.admin(t, "GET", "/v1/admin/devices/"+lab2.id+"/status", nil, &st)
 	if !slices.Equal(st.Groups, []string{"lab", "pinned"}) {
@@ -174,9 +189,7 @@ func TestGroupsScopeAndAttributes(t *testing.T) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	if v, _ := lab1.plugin.get(); v != "other" {
-		t.Fatalf("lab-1 value %q, want the winning profile's", v)
-	}
+	waitValue(t, lab1, "other") // the winning profile's
 
 	// Inventory fields include device fields and attributes.
 	var fields []server.InventoryField

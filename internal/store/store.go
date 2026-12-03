@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"errors"
 	"time"
+
+	"github.com/mr-mish/linux-mdm/internal/protocol"
 )
 
 // DefaultTenant is the tenant used by the single-tenant demo.
@@ -139,6 +141,15 @@ type Store interface {
 	FlushPolicy(ctx context.Context, tenantID, policy, deviceID string, at time.Time) error
 	// PolicyFlushes returns the last flush per device ("" = every device).
 	PolicyFlushes(ctx context.Context, tenantID, policy string) (map[string]time.Time, error)
+
+	// SetSelfServiceProfile offers a profile in Self Service (nil stops
+	// offering it). Offered profiles reach only devices that installed them.
+	SetSelfServiceProfile(ctx context.Context, tenantID, profile string, s *protocol.SelfService) error
+	SelfServiceProfiles(ctx context.Context, tenantID string) (map[string]protocol.SelfService, error)
+	// SetSelfServiceInstall records that a device's user installed (or
+	// removed) a Self Service profile.
+	SetSelfServiceInstall(ctx context.Context, tenantID, deviceID, profile, user string, installed bool) error
+	SelfServiceInstalls(ctx context.Context, tenantID, deviceID string) (map[string]SelfServiceInstall, error)
 
 	AppendAudit(ctx context.Context, e AuditEntry) error
 	ListAudit(ctx context.Context, tenantID string, limit int) ([]AuditEntry, error)

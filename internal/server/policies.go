@@ -63,6 +63,12 @@ type PolicyRequest struct {
 	Exclusions []string               `json:"exclusions"`
 	Retry      *protocol.PolicyRetry  `json:"retry,omitempty"`
 	Limits     *protocol.PolicyLimits `json:"limits,omitempty"`
+	// SelfService offers the policy in Self Service; such a policy needs
+	// no trigger.
+	SelfService *protocol.SelfService `json:"self_service,omitempty"`
+	// UserInteraction shows the logged-in user a message before and after
+	// a run, and can let them defer it.
+	UserInteraction *protocol.PolicyUserInteraction `json:"user_interaction,omitempty"`
 	store.PolicySpec
 }
 
@@ -142,7 +148,7 @@ func (s *Server) policyDeclarations(ctx context.Context, deviceID string) ([]dec
 			Kind: protocol.KindPolicy, Name: p.Name, Triggers: p.Triggers, CustomEvent: p.CustomEvent, Frequency: p.Frequency,
 			CheckInSeconds: int(s.cfg.CheckIn / time.Second),
 			Packages:       p.Spec.Packages, Files: p.Spec.Files, Maintenance: p.Spec.Maintenance,
-			Retry: p.Retry, Limits: p.Limits,
+			Retry: p.Retry, Limits: p.Limits, SelfService: p.SelfService, UserInteraction: p.UserInteraction,
 		}
 		fl, err := s.cfg.Store.PolicyFlushes(ctx, s.cfg.TenantID, p.Name)
 		if err != nil {
@@ -326,8 +332,11 @@ func (s *Server) handleDeleteScript(w http.ResponseWriter, r *http.Request) {
 
 // validatePolicy checks a policy request and fills in defaults.
 func (s *Server) validatePolicy(ctx context.Context, req *PolicyRequest) error {
-	if len(req.Triggers) == 0 {
-		return errors.New("choose at least one trigger")
+	if err := validateSelfService(req.SelfService); err != nil {
+		return err
+	}
+	if len(req.Triggers) == 0 && req.SelfService == nil {
+		return errors.New("choose at least one trigger, or offer the policy in Self Service")
 	}
 	for _, t := range req.Triggers {
 		if !slices.Contains(triggers, t) {
@@ -414,6 +423,19 @@ func (s *Server) validatePolicy(ctx context.Context, req *PolicyRequest) error {
 	if err := validateLimits(req); err != nil {
 		return err
 	}
+	if ui := req.UserInteraction; ui != nil {
+		ui.Message, ui.FinishMessage = strings.TrimSpace(ui.Message), strings.TrimSpace(ui.FinishMessage)
+		switch {
+		case len(ui.Message) > 1000 || len(ui.FinishMessage) > 1000:
+			return errors.New("user messages must be at most 1000 characters")
+		case ui.DeferHours < 0 || ui.DeferHours > 720:
+			return errors.New("users can defer a policy for 1 to 720 hours (30 days)")
+		case ui.DeferHours > 0 && ui.Message == "":
+			return errors.New("deferral needs a message to show the user")
+		case ui.Message == "" && ui.FinishMessage == "":
+			req.UserInteraction = nil
+		}
+	}
 	// Hostnames are accepted and stored as device IDs.
 	var err error
 	if req.Targets, err = s.resolveTargets(ctx, "targets", req.Targets); err != nil {
@@ -423,6 +445,21 @@ func (s *Server) validatePolicy(ctx context.Context, req *PolicyRequest) error {
 		return err
 	}
 	return s.checkScope(ctx, store.Scope{Targets: req.Targets, Exclusions: req.Exclusions})
+}
+
+func validateSelfService(s *protocol.SelfService) error {
+	if s == nil {
+		return nil
+	}
+	for what, v := range map[string]string{"name": s.Name, "category": s.Category, "button": s.Button} {
+		if strings.ContainsAny(v, "\n\r") || len(v) > 80 {
+			return fmt.Errorf("self service %s must be one line of at most 80 characters", what)
+		}
+	}
+	if len(s.Description) > 2000 {
+		return errors.New("self service description must be at most 2000 characters")
+	}
+	return nil
 }
 
 var weekdays = []string{"mon", "tue", "wed", "thu", "fri", "sat", "sun"}
@@ -555,9 +592,9 @@ func (s *Server) handlePutPolicy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := store.Policy{
-		Name: name, Enabled: req.Enabled == nil || *req.Enabled, Category: req.Category, Triggers: req.Triggers, CustomEvent: req.CustomEvent,
+		Name: name, Enabled: req.Enabled == nil || *req.Enabled, Category: req.Category, Triggers: nonNil(req.Triggers), CustomEvent: req.CustomEvent,
 		Frequency: req.Frequency, Targets: nonNil(req.Targets), Exclusions: nonNil(req.Exclusions), Spec: req.PolicySpec,
-		Retry: req.Retry, Limits: req.Limits,
+		Retry: req.Retry, Limits: req.Limits, SelfService: req.SelfService, UserInteraction: req.UserInteraction,
 	}
 	if err := s.cfg.Store.PutPolicy(ctx, s.cfg.TenantID, &p); err != nil {
 		writeErr(w, http.StatusInternalServerError, "internal", "save failed")

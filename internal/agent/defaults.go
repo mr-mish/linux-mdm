@@ -62,7 +62,7 @@ func Facts() map[string]any {
 // interval is how often the agent re-checks the host for drift (0 = 5m).
 func NewDefault(id *Identity, stateDir string, interval time.Duration, log *slog.Logger) (*Agent, error) {
 	a := &Agent{ID: id, Info: osinfo.Collect, Log: log, Dir: stateDir, Lock: LockSessions(sys.Real{}), Control: true,
-		Updater: &Updater{Host: sys.Real{}, Current: version.Version}}
+		SelfServiceSocket: DefaultSelfServiceSocket, Updater: &Updater{Host: sys.Real{}, Current: version.Version}}
 	eng, err := NewEngine(&Engine{
 		Dir:      stateDir,
 		DeviceID: id.DeviceID,
@@ -78,6 +78,7 @@ func NewDefault(id *Identity, stateDir string, interval time.Duration, log *slog
 		NetState:    NetState,
 		ConsoleUser: ConsoleUser,
 		Network:     Network,
+		Prompt:      DesktopPrompter{},
 	})
 	if err != nil {
 		return nil, err

@@ -25,6 +25,7 @@ type Memory struct {
 	x        *memState
 	commands map[string]*Command
 	pol      *memPolicies
+	self     *memSelfService
 	install  string
 	settings map[string]string
 }

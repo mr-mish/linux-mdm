@@ -96,6 +96,9 @@ func TestPoliciesScriptsAndRunLogs(t *testing.T) {
 		{Triggers: []string{"check_in"}, Limits: &protocol.PolicyLimits{Networks: []string{"10.0.0.0/33"}}, PolicySpec: store.PolicySpec{Files: &protocol.PolicyFiles{Command: "true"}}},
 		{Triggers: []string{"check_in"}, Limits: &protocol.PolicyLimits{ActiveFrom: time.Now(), ActiveUntil: time.Now().Add(-time.Hour)}, PolicySpec: store.PolicySpec{Files: &protocol.PolicyFiles{Command: "true"}}},
 		{Triggers: []string{"check_in"}, PolicySpec: store.PolicySpec{Scripts: []store.PolicyScriptRef{{Name: "hello", Priority: "whenever"}}}},
+		{Triggers: []string{"check_in"}, UserInteraction: &protocol.PolicyUserInteraction{DeferHours: 4}, PolicySpec: store.PolicySpec{Files: &protocol.PolicyFiles{Command: "true"}}},
+		{Triggers: []string{"check_in"}, UserInteraction: &protocol.PolicyUserInteraction{Message: "x", DeferHours: 1000}, PolicySpec: store.PolicySpec{Files: &protocol.PolicyFiles{Command: "true"}}},
+		{PolicySpec: store.PolicySpec{Files: &protocol.PolicyFiles{Command: "true"}}}, // no trigger and not in Self Service
 	} {
 		if code := e.admin(t, "PUT", "/v1/admin/policies/bad", bad, nil); code != http.StatusBadRequest {
 			t.Fatalf("bad policy %+v accepted: %d", bad, code)
@@ -105,16 +108,18 @@ func TestPoliciesScriptsAndRunLogs(t *testing.T) {
 	// Retry and limits are cleaned up and reach the device.
 	limited := server.PolicyRequest{
 		Triggers: []string{protocol.TriggerCheckIn}, Targets: []string{"kiosk-1"},
-		Retry:      &protocol.PolicyRetry{Attempts: 3},
-		Limits:     &protocol.PolicyLimits{Days: []string{"Monday", "fri", "mon"}, Start: "9:00", Networks: []string{"10.1.2.3/16"}},
-		PolicySpec: store.PolicySpec{Scripts: []store.PolicyScriptRef{{Name: "hello", Priority: protocol.PriorityReboot}}},
+		Retry:           &protocol.PolicyRetry{Attempts: 3},
+		UserInteraction: &protocol.PolicyUserInteraction{Message: "  Restarting soon. ", DeferHours: 4},
+		Limits:          &protocol.PolicyLimits{Days: []string{"Monday", "fri", "mon"}, Start: "9:00", Networks: []string{"10.1.2.3/16"}},
+		PolicySpec:      store.PolicySpec{Scripts: []store.PolicyScriptRef{{Name: "hello", Priority: protocol.PriorityReboot}}},
 	}
 	if code := e.admin(t, "PUT", "/v1/admin/policies/limited", limited, &pv0); code != http.StatusOK {
 		t.Fatalf("put limited policy: %d", code)
 	}
 	waitPolicy(t, kiosk, "limited", func(p protocol.PolicyDeclaration) bool {
 		return p.Retry != nil && p.Retry.On == protocol.RetryCheckIn && p.Limits != nil && slices.Equal(p.Limits.Days, []string{"mon", "fri"}) &&
-			p.Limits.Start == "09:00" && slices.Equal(p.Limits.Networks, []string{"10.1.0.0/16"}) && p.Scripts[0].Priority == protocol.PriorityReboot
+			p.Limits.Start == "09:00" && slices.Equal(p.Limits.Networks, []string{"10.1.0.0/16"}) && p.Scripts[0].Priority == protocol.PriorityReboot &&
+			p.UserInteraction != nil && p.UserInteraction.Message == "Restarting soon." && p.UserInteraction.DeferHours == 4
 	})
 	e.admin(t, "DELETE", "/v1/admin/policies/limited", nil, nil)
 

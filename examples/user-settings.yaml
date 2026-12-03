@@ -1,0 +1,24 @@
+# Settings that belong to each user rather than the system.
+#   mdmctl profile apply -f examples/user-settings.yaml
+name: user-settings
+enforcement: remediate
+assign_to: [all]
+declarations:
+  - domain: user.settings
+    settings:
+      dconf:
+        # Set once at each user's next login; they may change it.
+        - key: /org/gnome/desktop/interface/clock-show-weekday
+          value: "true"
+        # Put back at every login.
+        - key: /org/gnome/desktop/screensaver/lock-enabled
+          value: "true"
+          enforce: true
+      files:
+        # Start the company chat app at login, unless the user removes it.
+        - path: .config/autostart/company-chat.desktop
+          content: |
+            [Desktop Entry]
+            Type=Application
+            Name=Company chat
+            Exec=xdg-open https://chat.example.com

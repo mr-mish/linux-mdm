@@ -41,7 +41,7 @@ function does(p: Policy): string {
       <thead><tr><th>Name</th><th>Triggers</th><th>Frequency</th><th>Scope</th><th>Status</th><th>Updated</th></tr></thead>
       <tbody>
         <tr v-for="p in policies" :key="p.name" class="clickable" tabindex="0" @click="open(p)" @keydown.enter="open(p)">
-          <td><strong>{{ p.name }}</strong><div class="muted small">{{ [p.category, does(p)].filter(Boolean).join(' · ') }}</div></td>
+          <td><strong>{{ p.name }}</strong> <span v-if="p.self_service" class="badge">Self Service</span><div class="muted small">{{ [p.category, does(p)].filter(Boolean).join(' · ') }}</div></td>
           <td>{{ triggerList(p.triggers, p.custom_event) }}</td>
           <td>{{ frequencyNames[p.frequency] ?? p.frequency }}</td>
           <td>{{ p.devices }} device{{ p.devices === 1 ? '' : 's' }}</td>

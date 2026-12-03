@@ -14,9 +14,10 @@ Restart=always
 RestartPreventExitStatus=3
 RestartSec=5
 # The agent manages system configuration, so it runs as root, but the
-# rest of the system is locked down as far as that allows.
+# rest of the system is locked down as far as that allows. Home folders
+# stay writable for user.settings, which writes there without following
+# links.
 NoNewPrivileges=yes
-ProtectHome=read-only
 PrivateTmp=yes
 ProtectKernelModules=yes
 ProtectKernelLogs=yes
@@ -25,6 +26,9 @@ RestrictSUIDSGID=yes
 LockPersonality=yes
 StateDirectory=linux-mdm
 StateDirectoryMode=0700
+# /run/linux-mdm holds the Self Service socket, which every user may use.
+RuntimeDirectory=linux-mdm
+RuntimeDirectoryMode=0755
 
 [Install]
 WantedBy=multi-user.target

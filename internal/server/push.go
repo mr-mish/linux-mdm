@@ -19,7 +19,7 @@ import (
 // returns the envelope and a digest of the declaration set, used to skip
 // pushing an unchanged bundle.
 func (s *Server) buildBundle(ctx context.Context, tenantID, deviceID string) (*protocol.Envelope, string, error) {
-	decls, err := s.cfg.Store.DeviceDeclarations(ctx, tenantID, deviceID)
+	decls, offers, err := s.deviceDeclarations(ctx, tenantID, deviceID)
 	if err != nil {
 		return nil, "", err
 	}
@@ -32,14 +32,18 @@ func (s *Server) buildBundle(ctx context.Context, tenantID, deviceID string) (*p
 		decls = append(decls, store.AssignedDeclaration{Declaration: d, Enforcement: store.EnforceRemediate})
 	}
 	b := protocol.Bundle{
-		Manifest: declaration.Manifest{TenantID: tenantID, DeviceID: deviceID, IssuedAt: time.Now().Unix(), Declarations: []declaration.Ref{}},
-		Items:    []protocol.BundleItem{},
+		Manifest:    declaration.Manifest{TenantID: tenantID, DeviceID: deviceID, IssuedAt: time.Now().Unix(), Declarations: []declaration.Ref{}},
+		Items:       []protocol.BundleItem{},
+		SelfService: offers,
 	}
 	h := sha256.New()
 	for _, d := range decls {
 		b.Manifest.Declarations = append(b.Manifest.Declarations, declaration.Ref{Identifier: d.Identifier, Type: d.Type, Version: d.Version, ServerToken: d.ServerToken})
 		b.Items = append(b.Items, protocol.BundleItem{Declaration: d.Declaration, Enforcement: d.Enforcement})
 		fmt.Fprintf(h, "%s|%s|%s\n", d.Identifier, d.ServerToken, d.Enforcement)
+	}
+	for _, o := range offers {
+		fmt.Fprintf(h, "self-service|%s|%v|%s|%s|%s|%s\n", o.Profile, o.Installed, o.Name, o.Description, o.Category, o.Button)
 	}
 	payload, err := json.Marshal(b)
 	if err != nil {
@@ -113,6 +117,9 @@ func (s *Server) handleStatus(ctx context.Context, deviceID string, raw json.Raw
 	if len(r.Items) > 0 || len(r.Declarations) > 0 {
 		// Inventory or compliance changed: smart groups may move.
 		s.refreshGroups(ctx, deviceID)
+	}
+	if len(r.SelfService) > 0 {
+		s.handleSelfService(ctx, deviceID, r.SelfService)
 	}
 	if len(r.PolicyRuns) > 0 {
 		s.storePolicyRuns(ctx, deviceID, r.PolicyRuns)

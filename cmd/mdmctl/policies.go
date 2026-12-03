@@ -60,8 +60,10 @@ type policyFile struct {
 	Maintenance *struct {
 		UpdateInventory bool `yaml:"update_inventory"`
 	} `yaml:"maintenance"`
-	Retry  *protocol.PolicyRetry `yaml:"retry"`
-	Limits *struct {
+	Retry           *protocol.PolicyRetry           `yaml:"retry"`
+	UserInteraction *protocol.PolicyUserInteraction `yaml:"user_interaction"`
+	SelfService     *protocol.SelfService           `yaml:"self_service"`
+	Limits          *struct {
 		Days        []string  `yaml:"days"`
 		Start       string    `yaml:"start"`
 		End         string    `yaml:"end"`
@@ -165,6 +167,7 @@ func policyApply(args []string) {
 	req := server.PolicyRequest{
 		Enabled: f.Enabled, Category: f.Category, Triggers: f.Triggers, CustomEvent: f.CustomEvent, Frequency: f.Frequency,
 		Targets: f.Scope.Targets, Exclusions: f.Scope.Exclusions, Retry: f.Retry,
+		UserInteraction: f.UserInteraction, SelfService: f.SelfService,
 	}
 	if l := f.Limits; l != nil {
 		req.Limits = &protocol.PolicyLimits{Days: l.Days, Start: l.Start, End: l.End, WiredOnly: l.WiredOnly, Networks: l.Networks, ActiveFrom: l.ActiveFrom, ActiveUntil: l.ActiveUntil}

@@ -65,7 +65,7 @@ With Docker: `mdmctl keys init --out deploy/keys`, then
 
 A profile is a YAML file of configuration declarations plus an enforcement level: `report` only detects drift, `remediate` also fixes it. See [`examples/baseline.yaml`](examples/baseline.yaml).
 
-Fifteen domains cover the network, peripherals, the desktop, accounts and login, system hardening, software and compliance. [`docs/RESTRICTIONS.md`](docs/RESTRICTIONS.md) lists every setting, and [`examples/workstation-lockdown.yaml`](examples/workstation-lockdown.yaml) uses most of them. `mdmctl catalog list` prints them from a running server.
+Seventeen domains cover the network, peripherals, the desktop, accounts and login, system hardening, software and compliance, plus `custom.settings` for system files, config keys, dconf and browser policies nothing else covers, and `user.settings` for files in every user's home folder and GNOME settings in each user's own database ([`examples/user-settings.yaml`](examples/user-settings.yaml)). [`docs/RESTRICTIONS.md`](docs/RESTRICTIONS.md) lists every setting, and [`examples/workstation-lockdown.yaml`](examples/workstation-lockdown.yaml) uses most of them. `mdmctl catalog list` prints them from a running server.
 
 Every domain has a catalog entry (labels, help, limits, a recommended starting value) in its plugin package, registered in [`internal/plugins/registry`](internal/plugins/registry/registry.go). The server publishes the catalog at `/v1/admin/catalog`, checks every profile against it when it is saved, and the console builds its forms from it.
 
@@ -95,9 +95,16 @@ A **policy** ([`examples/policies`](examples/policies)) is work the agent runs o
 - **Frequencies:** `once_per_computer` (the default), `once_per_user_per_computer`, `once_per_user` (across all devices), `daily`, `weekly`, `monthly` and `ongoing`. As in Jamf, a failed run counts as a run: a failed once-per-computer policy waits for a flush.
 - **Retry:** `retry: {attempts: 1-10, on: check_in | trigger}` tries a failed policy again at the next check-ins, or the next times it is triggered. The run log says which attempt failed and when the agent gives up.
 - **Limits:** `limits` restricts a policy to `days` (mon to sun), hours (`start`/`end` in device time; an end before the start spans midnight), `networks` (CIDR) or `wired_only`, and to dates between `active_from` and `active_until`. Outside them a trigger is ignored and the next trigger inside them runs the policy.
+- **User interaction:** `user_interaction: {message, defer_hours, finish_message}` asks the logged-in desktop user before the policy runs (zenity or kdialog). They can start it or choose Later; Later asks again an hour after, until `defer_hours` (up to 720) have passed, then the policy runs with a notice. With no desktop session it runs straight away. `finish_message` is shown as a notification after a successful run.
 - **Payloads**, run in this order: scripts marked `before`, packages to install or remove (with per-family names for Debian and Fedora), files and processes (kill by exact name, delete paths, run a command), scripts marked `after`, then maintenance (update inventory and extension attributes). Scripts marked `reboot` wait for the device's next startup and are reported as a separate startup run.
 
 Every run reports its status and output (up to 64 KB). `mdmctl policy runs NAME [--device DEVICE]` and the console's policy and device pages show them. `mdmctl policy flush NAME [--device DEVICE]` clears the history so a policy that ran once runs again. A script or group a policy uses can't be deleted, and changing a script reaches devices with its policies straight away.
+
+## Self Service
+
+A policy or profile with a `self_service` block (`name`, `description`, `category`, `button`) is offered to the people using the devices it is scoped to, like Jamf Self Service. A Self Service policy needs no other trigger; running it from Self Service ignores its frequency and day, hour and network limits, but not its dates. A Self Service profile is not installed until someone on the device installs it, and they can remove it again; the console's device page shows who installed what.
+
+On the device, **Self Service** in the application menu (or `mdm-agent self-service`) opens a local page in the browser; `mdm-agent self-service list | run NAME | install NAME | remove NAME` does the same from a terminal. The agent serves it on a socket any local user can reach (`/run/linux-mdm/self-service.sock`), knows who is asking from the socket's peer credentials, and serves the page on 127.0.0.1 behind a one-time sign-in link, so other users on the device can't use someone else's page.
 
 ## Console
 

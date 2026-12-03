@@ -59,6 +59,9 @@ type Engine struct {
 	Sessions    func() map[string]string
 	NetState    func() string
 	ConsoleUser func() string
+	// Prompt shows policy messages to the logged-in user; nil runs
+	// policies without asking.
+	Prompt Prompter
 	// Network reports addresses and whether a wired connection is up, for
 	// policy network limits.
 	Network func() NetInfo
@@ -67,6 +70,7 @@ type Engine struct {
 	EnrolledAt time.Time
 
 	pol        policyState
+	ss         selfServiceState
 	rerunAttrs atomic.Bool
 
 	mu        sync.Mutex
@@ -251,11 +255,15 @@ func (e *Engine) TakeReport() *protocol.StatusReport {
 func (e *Engine) Run(ctx context.Context) {
 	t := time.NewTicker(e.Interval)
 	defer t.Stop()
-	go e.runPolicyLoop(ctx)
+	// Return only once the policy loop has stopped, so nothing writes to
+	// the state folder after Run returns.
+	policiesDone := make(chan struct{})
+	go func() { e.runPolicyLoop(ctx); close(policiesDone) }()
 	e.Kick()
 	for {
 		select {
 		case <-ctx.Done():
+			<-policiesDone
 			return
 		case <-e.kick:
 		case <-t.C:
@@ -445,6 +453,7 @@ func mergeReports(old, nw *protocol.StatusReport) *protocol.StatusReport {
 		old.Items[k] = v
 	}
 	old.PolicyRuns = append(old.PolicyRuns, nw.PolicyRuns...)
+	old.SelfService = append(old.SelfService, nw.SelfService...)
 	return old
 }
 

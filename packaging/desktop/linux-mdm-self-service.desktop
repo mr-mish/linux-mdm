@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Self Service
+GenericName=IT Self Service
+Comment=Install apps and settings your IT team offers, and fix common problems
+Exec=mdm-agent self-service open
+Icon=system-software-install
+Terminal=false
+Categories=System;Settings;
+Keywords=IT;help;install;software;support;

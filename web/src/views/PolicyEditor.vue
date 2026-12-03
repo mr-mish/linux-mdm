@@ -2,10 +2,11 @@
 import { setFlash, takeFlash } from '../flash'
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { api, ApiError, type Device, type Frequency, type Group, type PolicyRequest, type PolicyRun, type Script, type Trigger } from '../api'
+import { api, ApiError, type Device, type Frequency, type Group, type PolicyRequest, type PolicyRun, type Script, type SelfService, type Trigger } from '../api'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
 import ScopeList from '../components/ScopeList.vue'
 import RunLog from '../components/RunLog.vue'
+import SelfServiceFields from '../components/SelfServiceFields.vue'
 import { argName, frequencyNames, frequencyOrder, triggerHelp, triggerNames, triggerOrder } from '../policy'
 
 const props = defineProps<{ name?: string }>()
@@ -33,6 +34,11 @@ const deleteFiles = ref('')
 const killProcs = ref('')
 const updateInventory = ref(false)
 
+const selfService = ref<SelfService | undefined>()
+const startMessage = ref('')
+const deferHours = ref(0)
+const finishMessage = ref('')
+const deferChoices: [number, string][] = [[0, "Don't allow"], [1, 'Up to 1 hour'], [4, 'Up to 4 hours'], [8, 'Up to 8 hours'], [24, 'Up to 1 day'], [72, 'Up to 3 days'], [168, 'Up to 1 week']]
 const retryOn = ref<'' | 'check_in' | 'trigger'>('')
 const retryAttempts = ref(3)
 const days = ref<string[]>([])
@@ -104,6 +110,11 @@ onMounted(async () => {
       deleteFiles.value = (p.spec.files?.delete_files ?? []).join('\n')
       killProcs.value = (p.spec.files?.kill_processes ?? []).join('\n')
       updateInventory.value = !!p.spec.maintenance?.update_inventory
+      selfService.value = p.self_service
+      startMessage.value = p.user_interaction?.message ?? ''
+      deferHours.value = p.user_interaction?.defer_hours ?? 0
+      finishMessage.value = p.user_interaction?.finish_message ?? ''
+      if (deferHours.value && !deferChoices.some(([h]) => h === deferHours.value)) deferChoices.push([deferHours.value, `Up to ${deferHours.value} hours`])
       retryOn.value = p.retry?.on ?? ''
       retryAttempts.value = p.retry?.attempts ?? 3
       const l = p.limits ?? {}
@@ -167,6 +178,11 @@ function request(): PolicyRequest {
     }),
     files: files.command || files.delete_files.length || files.kill_processes.length ? files : undefined,
     maintenance: updateInventory.value ? { update_inventory: true } : undefined,
+    self_service: selfService.value,
+    user_interaction:
+      startMessage.value.trim() || finishMessage.value.trim()
+        ? { message: startMessage.value.trim(), defer_hours: startMessage.value.trim() ? deferHours.value : 0, finish_message: finishMessage.value.trim() }
+        : undefined,
     retry: retryOn.value && frequency.value !== 'ongoing' ? { on: retryOn.value, attempts: Number(retryAttempts.value) } : undefined,
     limits: {
       days: days.value.length ? dayNames.map(([d]) => d).filter((d) => days.value.includes(d)) : undefined,
@@ -249,7 +265,7 @@ async function flush() {
       <h1 style="margin-top: 4px">{{ isNew ? 'New policy' : name }}<span v-if="version" class="muted small" style="font-weight: 400"> v{{ version }}</span></h1>
     </div>
     <div class="actions">
-      <button class="primary" :disabled="busy || loading || !name.trim() || !triggers.length" @click="save">{{ busy ? 'Saving…' : 'Save' }}</button>
+      <button class="primary" :disabled="busy || loading || !name.trim() || (!triggers.length && !selfService)" @click="save">{{ busy ? 'Saving…' : 'Save' }}</button>
     </div>
   </div>
   <div v-if="error" class="error" role="alert">{{ error }}</div>
@@ -283,7 +299,8 @@ async function flush() {
             <input id="pevent" v-model="customEvent" placeholder="e.g. reset-browser" autocomplete="off" />
             <p class="help">Run it on a device with <code>sudo mdm-agent policy --event {{ customEvent.trim() || 'NAME' }}</code>.</p>
           </div>
-          <p v-if="!triggers.length" class="help" style="color: var(--bad)">Choose at least one trigger.</p>
+          <p v-if="!triggers.length && !selfService" class="help" style="color: var(--bad)">Choose at least one trigger, or offer the policy in Self Service.</p>
+          <p v-else-if="!triggers.length" class="help">No trigger: it runs only when a user runs it from Self Service.</p>
         </fieldset>
         <div class="field">
           <label for="pfreq">Execution frequency</label>
@@ -334,6 +351,30 @@ async function flush() {
             <ScopeList v-model="excluded" :groups="groupList" :devices="devices" label="Exclude" />
           </div>
         </template>
+      </div>
+    </div>
+
+    <SelfServiceFields v-model="selfService" kind="policy" :fallback-name="name" />
+
+    <div class="card">
+      <h2>User interaction</h2>
+      <p class="muted small" style="margin-top: 0">Shown to the user logged in at the device. Without one, or without a desktop, the policy runs without asking.</p>
+      <div class="grid-2" style="gap: 16px">
+        <div class="field">
+          <label for="pmsg">Message before it runs</label>
+          <textarea id="pmsg" v-model="startMessage" class="prose" style="min-height: 60px" placeholder="e.g. Firefox will close for an update." />
+        </div>
+        <div class="field">
+          <label for="pfinish">Message when it's done</label>
+          <textarea id="pfinish" v-model="finishMessage" class="prose" style="min-height: 60px" placeholder="e.g. Firefox is up to date." />
+        </div>
+        <div class="field" style="margin-bottom: 0">
+          <label for="pdefer">Let the user put it off</label>
+          <select id="pdefer" v-model.number="deferHours" :disabled="!startMessage.trim()" style="width: auto">
+            <option v-for="[h, l] in deferChoices" :key="h" :value="h">{{ l }}</option>
+          </select>
+          <p class="help">{{ deferHours && startMessage.trim() ? 'The user gets Run now and Later, is asked again an hour after Later, and once the time is up it runs after a notice.' : 'The message is a notice; the policy runs right away.' }}</p>
+        </div>
       </div>
     </div>
 

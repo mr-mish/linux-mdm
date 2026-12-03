@@ -10,6 +10,7 @@ trap 'rm -rf "$work"' EXIT
 
 install -Dm0755 "$bin" "$work/usr/bin/mdm-agent"
 install -Dm0644 "$root/packaging/systemd/mdm-agent.service" "$work/usr/lib/systemd/system/mdm-agent.service"
+install -Dm0644 "$root/packaging/desktop/linux-mdm-self-service.desktop" "$work/usr/share/applications/linux-mdm-self-service.desktop"
 mkdir -p "$work/DEBIAN"
 install -m0755 "$root/packaging/deb/postinst" "$root/packaging/deb/prerm" "$root/packaging/deb/postrm" "$work/DEBIAN/"
 size=$(du -sk "$work/usr" | awk '{s+=$1} END {print s}')

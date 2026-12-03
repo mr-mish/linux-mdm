@@ -12,6 +12,7 @@ trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/src"
 cp "$bin" "$work/src/mdm-agent"
 cp "$root/packaging/systemd/mdm-agent.service" "$work/src/"
+cp "$root/packaging/desktop/linux-mdm-self-service.desktop" "$work/src/"
 rpmbuild -bb --quiet \
 	--target "$arch" \
 	--define "_topdir $work/rpmbuild" \

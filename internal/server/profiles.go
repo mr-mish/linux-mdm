@@ -9,6 +9,7 @@ import (
 	"regexp"
 
 	"github.com/mr-mish/linux-mdm/internal/declaration"
+	"github.com/mr-mish/linux-mdm/internal/protocol"
 	"github.com/mr-mish/linux-mdm/internal/store"
 )
 
@@ -16,6 +17,15 @@ import (
 type ProfileRequest struct {
 	Enforcement  string              `json:"enforcement"`
 	Declarations []ConfigDeclaration `json:"declarations"`
+	// SelfService offers the profile in Self Service: it reaches only the
+	// devices in scope whose user installs it.
+	SelfService *protocol.SelfService `json:"self_service,omitempty"`
+}
+
+// ProfileView is a profile as the admin API shows it.
+type ProfileView struct {
+	store.Profile
+	SelfService *protocol.SelfService `json:"self_service,omitempty"`
 }
 
 // ConfigDeclaration is a configuration as an admin writes it. An empty
@@ -94,6 +104,10 @@ func (s *Server) handlePutProfile(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "bad_request", "enforcement must be report or remediate")
 		return
 	}
+	if err := validateSelfService(req.SelfService); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
 	p := store.Profile{Name: name, Enforcement: req.Enforcement}
 	seenDomain := map[string]bool{}
 	for _, c := range req.Declarations {
@@ -149,9 +163,13 @@ func (s *Server) handlePutProfile(w http.ResponseWriter, r *http.Request) {
 	for _, d := range p.Declarations {
 		versions[d.Identifier] = d.Version
 	}
-	s.audit(r.Context(), "admin", "profile.updated", name, map[string]any{"enforcement": p.Enforcement, "versions": versions})
+	if err := s.cfg.Store.SetSelfServiceProfile(r.Context(), s.cfg.TenantID, name, req.SelfService); err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal", "save failed")
+		return
+	}
+	s.audit(r.Context(), "admin", "profile.updated", name, map[string]any{"enforcement": p.Enforcement, "versions": versions, "self_service": req.SelfService != nil})
 	s.changed(r.Context())
-	writeJSON(w, http.StatusOK, p)
+	writeJSON(w, http.StatusOK, ProfileView{Profile: p, SelfService: req.SelfService})
 }
 
 func (s *Server) handleListProfiles(w http.ResponseWriter, r *http.Request) {
@@ -160,10 +178,11 @@ func (s *Server) handleListProfiles(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "internal", "list failed")
 		return
 	}
-	out := []store.Profile{}
+	ss, _ := s.cfg.Store.SelfServiceProfiles(r.Context(), s.cfg.TenantID)
+	out := []ProfileView{}
 	for _, p := range ps {
 		if !reservedProfile(p.Name) {
-			out = append(out, p)
+			out = append(out, ProfileView{Profile: p, SelfService: selfServiceOf(ss, p.Name)})
 		}
 	}
 	writeJSON(w, http.StatusOK, out)
@@ -175,7 +194,15 @@ func (s *Server) handleGetProfile(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "not_found", "profile not found")
 		return
 	}
-	writeJSON(w, http.StatusOK, p)
+	ss, _ := s.cfg.Store.SelfServiceProfiles(r.Context(), s.cfg.TenantID)
+	writeJSON(w, http.StatusOK, ProfileView{Profile: *p, SelfService: selfServiceOf(ss, p.Name)})
+}
+
+func selfServiceOf(m map[string]protocol.SelfService, name string) *protocol.SelfService {
+	if v, ok := m[name]; ok {
+		return &v
+	}
+	return nil
 }
 
 func (s *Server) handleDeleteProfile(w http.ResponseWriter, r *http.Request) {
@@ -254,6 +281,8 @@ type DeviceStatusView struct {
 	Policies     []DevicePolicyView `json:"policies"`
 	Declarations []DeclarationView  `json:"declarations"`
 	Items        []store.StatusItem `json:"items"`
+	// SelfService are the Self Service profiles offered to the device.
+	SelfService []protocol.SelfServiceProfile `json:"self_service"`
 }
 
 const (
@@ -276,6 +305,10 @@ func (s *Server) handleDeviceStatus(w http.ResponseWriter, r *http.Request) {
 	view := DeviceStatusView{Device: s.deviceView(d, s.agentRelease().Version), Declarations: decls}
 	view.Groups = s.deviceGroups(ctx, d.ID)
 	view.Policies = s.devicePolicyViews(ctx, d.ID)
+	_, view.SelfService, _ = s.deviceDeclarations(ctx, d.TenantID, d.ID)
+	if view.SelfService == nil {
+		view.SelfService = []protocol.SelfServiceProfile{}
+	}
 	view.Items, _ = s.cfg.Store.ListStatusItems(ctx, d.ID)
 	if view.Items == nil {
 		view.Items = []store.StatusItem{}
@@ -286,7 +319,7 @@ func (s *Server) handleDeviceStatus(w http.ResponseWriter, r *http.Request) {
 // declarationViews compares what a device should have with what it last
 // reported.
 func (s *Server) declarationViews(ctx context.Context, d *store.Device) ([]DeclarationView, error) {
-	want, err := s.cfg.Store.DeviceDeclarations(ctx, d.TenantID, d.ID)
+	want, _, err := s.deviceDeclarations(ctx, d.TenantID, d.ID)
 	if err != nil {
 		return nil, err
 	}

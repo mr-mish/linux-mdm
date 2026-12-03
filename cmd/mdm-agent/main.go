@@ -13,12 +13,16 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"os/exec"
 	"os/signal"
+	"strings"
 	"syscall"
+	"text/tabwriter"
 	"time"
 
 	"github.com/mr-mish/linux-mdm/internal/agent"
 	"github.com/mr-mish/linux-mdm/internal/osinfo"
+	"github.com/mr-mish/linux-mdm/internal/protocol"
 	"github.com/mr-mish/linux-mdm/internal/signing"
 	"github.com/mr-mish/linux-mdm/internal/version"
 )
@@ -31,6 +35,9 @@ commands:
   run                         connect to the server and stay connected
   status                      show this device's enrollment
   policy [--event NAME] [-v]  run check-in policies now, or those for a custom event
+  self-service [open|list|run NAME|install NAME|remove NAME]
+                              what IT offers you: open the page (default), list it,
+                              run a task, or install or remove optional settings
   version                     print the agent version
 `)
 	os.Exit(2)
@@ -107,6 +114,8 @@ func main() {
 		}
 	case "policy":
 		err = runPolicy(ctx, *stateDir, flag.Args()[1:])
+	case "self-service":
+		err = selfService(ctx, flag.Args()[1:])
 	case "version":
 		fmt.Println(version.Version)
 	default:
@@ -156,4 +165,83 @@ func runPolicy(ctx context.Context, dir string, args []string) error {
 		return fmt.Errorf("%d of %d policies failed", failed, len(resp.Runs))
 	}
 	return nil
+}
+
+// selfService talks to the running agent's Self Service socket. It works
+// for any user; the agent knows who is asking.
+func selfService(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("self-service", flag.ExitOnError)
+	sock := fs.String("socket", agent.DefaultSelfServiceSocket, "Self Service socket")
+	_ = fs.Parse(args)
+	action, name := agent.SelfServiceOpen, ""
+	if fs.NArg() > 0 {
+		action = fs.Arg(0)
+	}
+	switch action {
+	case agent.SelfServiceOpen, agent.SelfServiceList:
+		if fs.NArg() > 1 {
+			usage()
+		}
+	case agent.SelfServiceRun, agent.SelfServiceInstall, agent.SelfServiceRemove:
+		if fs.NArg() != 2 {
+			usage()
+		}
+		name = fs.Arg(1)
+	default:
+		usage()
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Hour)
+	defer cancel()
+	resp, err := agent.SendSelfService(ctx, *sock, agent.SelfServiceRequest{Action: action, Name: name})
+	if err != nil {
+		if resp != nil && resp.Run != nil && resp.Run.Output != "" {
+			fmt.Print(resp.Run.Output)
+		}
+		return err
+	}
+	switch action {
+	case agent.SelfServiceOpen:
+		if err := exec.Command("xdg-open", resp.URL).Run(); err != nil {
+			fmt.Println("Open this link in a browser within two minutes:", resp.URL)
+		}
+	case agent.SelfServiceList:
+		if len(resp.Policies)+len(resp.Profiles) == 0 {
+			fmt.Println("Nothing is available in Self Service yet.")
+			return nil
+		}
+		w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+		fmt.Fprintln(w, "NAME\tKIND\tSTATE\tDESCRIPTION")
+		for _, p := range resp.Policies {
+			fmt.Fprintf(w, "%s\ttask\t-\t%s\n", p.Policy, firstLine(p.Description))
+		}
+		for _, p := range resp.Profiles {
+			state := "available"
+			switch {
+			case p.Pending == agent.SelfServiceInstall:
+				state = "installing"
+			case p.Pending == agent.SelfServiceRemove:
+				state = "removing"
+			case p.Installed:
+				state = "installed"
+			}
+			fmt.Fprintf(w, "%s\tsettings\t%s\t%s\n", p.Profile, state, firstLine(p.Description))
+		}
+		w.Flush()
+	case agent.SelfServiceRun:
+		fmt.Print(resp.Run.Output)
+		if resp.Run.Status != protocol.RunSucceeded {
+			return fmt.Errorf("%s failed", name)
+		}
+		fmt.Printf("%s finished.\n", name)
+	default:
+		fmt.Println(resp.Message)
+	}
+	return nil
+}
+
+func firstLine(s string) string {
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		return s[:i] + " …"
+	}
+	return s
 }
