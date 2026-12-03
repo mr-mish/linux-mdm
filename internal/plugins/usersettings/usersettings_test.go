@@ -35,6 +35,14 @@ func setup(t *testing.T) *sys.Fake {
 	return f
 }
 
+// Without root the agent can't give files away; ownership is checked
+// only when the tests run as root.
+func init() {
+	if os.Geteuid() != 0 {
+		fchown = func(int, int, int) error { return nil }
+	}
+}
+
 func read(f *sys.Fake, p string) string {
 	b, err := os.ReadFile(f.Path(p))
 	if err != nil {

@@ -15,6 +15,10 @@ import (
 
 const nofollow = syscall.O_NOFOLLOW | syscall.O_CLOEXEC
 
+// fchown gives a file or folder to the user. Tests that don't run as
+// root replace it.
+var fchown = syscall.Fchown
+
 // openDir opens rel's parent folder under home. With create, missing
 // folders are made and given to the user.
 func openDir(home, rel string, create bool, uid, gid int) (int, string, error) {
@@ -29,7 +33,7 @@ func openDir(home, rel string, create bool, uid, gid int) (int, string, error) {
 			if err = syscall.Mkdirat(fd, d, 0o755); err == nil || errors.Is(err, syscall.EEXIST) {
 				next, err = syscall.Openat(fd, d, syscall.O_RDONLY|syscall.O_DIRECTORY|nofollow, 0)
 				if err == nil {
-					_ = syscall.Fchown(next, uid, gid)
+					_ = fchown(next, uid, gid)
 				}
 			}
 		}
@@ -96,7 +100,7 @@ func writeHome(home, rel string, data []byte, mode os.FileMode, uid, gid int) er
 	f := os.NewFile(uintptr(fd), tmp)
 	_, err = f.Write(data)
 	if err == nil {
-		err = f.Chown(uid, gid)
+		err = fchown(int(f.Fd()), uid, gid)
 	}
 	if err == nil {
 		err = f.Chmod(mode.Perm())
