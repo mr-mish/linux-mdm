@@ -191,6 +191,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	log.Info("device connected", "hostname", d.Hostname, "os", d.OSPretty, "arch", d.Arch, "agent", d.AgentVersion)
 	defer log.Info("device disconnected")
 	s.pushBundle(ctx, conn, true)
+	s.agentConnected(ctx, d)
 	s.deliverCommands(ctx, conn)
 
 	// Heartbeat: ping and record last-seen.

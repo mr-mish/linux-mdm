@@ -109,6 +109,9 @@ func (a *Agent) handleCommand(ctx context.Context, ws *websocket.Conn, raw json.
 	a.Log.Info("running remote action", "command", c.ID, "action", c.Action)
 
 	switch c.Action {
+	case protocol.ActionUpdateAgent:
+		return a.startUpdate(ctx, ws, c)
+
 	case "lock":
 		res := protocol.CommandResult{ID: c.ID, State: cmdSucceeded, Detail: "all sessions locked"}
 		lock := a.Lock
@@ -238,6 +241,7 @@ func (a *Agent) forget() error {
 	}
 	// enrollment.json first: its absence marks the device as not enrolled.
 	var errs []error
+	a.clearUpdate()
 	for _, f := range []string{fileState, fileKey, fileCert, fileCA, fileBundle, fileSeen, fileCommands} {
 		if err := os.Remove(filepath.Join(a.Dir, f)); err != nil && !os.IsNotExist(err) {
 			errs = append(errs, err)

@@ -3,3 +3,5 @@
 /deploy/keys/
 *.key
 .env
+# Backups made by scripts/upgrade-server.sh (database dumps and deploy/.env)
+deploy/backups/

@@ -13,6 +13,7 @@ import (
 	"github.com/mr-mish/linux-mdm/internal/plugins/registry"
 	"github.com/mr-mish/linux-mdm/internal/signing"
 	"github.com/mr-mish/linux-mdm/internal/sys"
+	"github.com/mr-mish/linux-mdm/internal/version"
 )
 
 // Probe returns a function that checks the server is reachable over the
@@ -60,7 +61,8 @@ func Facts() map[string]any {
 // NewDefault builds an agent with the real host plugins and engine.
 // interval is how often the agent re-checks the host for drift (0 = 5m).
 func NewDefault(id *Identity, stateDir string, interval time.Duration, log *slog.Logger) (*Agent, error) {
-	a := &Agent{ID: id, Info: osinfo.Collect, Log: log, Dir: stateDir, Lock: LockSessions(sys.Real{}), Control: true, SelfServiceSocket: DefaultSelfServiceSocket}
+	a := &Agent{ID: id, Info: osinfo.Collect, Log: log, Dir: stateDir, Lock: LockSessions(sys.Real{}), Control: true,
+		SelfServiceSocket: DefaultSelfServiceSocket, Updater: &Updater{Host: sys.Real{}, Current: version.Version}}
 	eng, err := NewEngine(&Engine{
 		Dir:      stateDir,
 		DeviceID: id.DeviceID,

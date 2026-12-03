@@ -6,10 +6,9 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strconv"
-	"strings"
 
 	"github.com/mr-mish/linux-mdm/internal/pki"
+	"github.com/mr-mish/linux-mdm/internal/version"
 )
 
 //go:embed install.sh
@@ -100,33 +99,5 @@ func (s *Server) latestPackage(format, arch string) string {
 	return best
 }
 
-// compareVersions compares dotted versions number by number; non-numeric
-// parts compare as strings. Good enough for our own package versions.
-func compareVersions(a, b string) int {
-	split := func(v string) []string {
-		return strings.FieldsFunc(v, func(r rune) bool { return r == '.' || r == '-' || r == '+' || r == '~' })
-	}
-	pa, pb := split(a), split(b)
-	for i := 0; i < len(pa) || i < len(pb); i++ {
-		if i >= len(pa) {
-			return -1
-		}
-		if i >= len(pb) {
-			return 1
-		}
-		na, ea := strconv.Atoi(pa[i])
-		nb, eb := strconv.Atoi(pb[i])
-		switch {
-		case ea == nil && eb == nil:
-			if na != nb {
-				if na < nb {
-					return -1
-				}
-				return 1
-			}
-		case pa[i] != pb[i]:
-			return strings.Compare(pa[i], pb[i])
-		}
-	}
-	return 0
-}
+// compareVersions compares package versions.
+func compareVersions(a, b string) int { return version.Compare(a, b) }

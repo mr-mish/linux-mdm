@@ -36,8 +36,11 @@ server admin (uses MDM_SERVER, MDM_ADMIN_TOKEN, MDM_CA_FILE):
   devices list
   devices show DEVICE_ID                         declarations and inventory
   devices revoke DEVICE_ID
-  devices action DEVICE_ID lock|reenroll|retire  queue a remote action [--wait]
+  devices action DEVICE_ID lock|reenroll|retire|update_agent  queue a remote action [--wait]
   devices commands DEVICE_ID                     remote actions and their results
+  agents versions                                server and agent versions, devices per agent version
+  agents update DEVICE_ID|--all                  update agents to the version the server ships
+  agents auto-update on|off                      agents update themselves when they connect (default on)
   profile apply -f FILE.yaml                     create or update a profile (and assign it, if the file has assign_to)
   profile export NAME                            print a profile as YAML
   profile assign NAME [--all] [--group NAME ...] [--device ID ...]
@@ -106,6 +109,12 @@ func main() {
 			die("usage: mdmctl devices show DEVICE_ID")
 		}
 		devicesShow(args[0])
+	case "agents versions":
+		agentsVersions()
+	case "agents update":
+		agentsUpdate(args)
+	case "agents auto-update":
+		agentsAutoUpdate(args)
 	case "profile apply":
 		profileApply(args)
 	case "profile export":
@@ -355,7 +364,7 @@ func devicesAction(args []string) {
 		}
 	}
 	if len(pos) != 2 {
-		die("usage: mdmctl devices action DEVICE_ID lock|reenroll|retire [--wait]")
+		die("usage: mdmctl devices action DEVICE_ID lock|reenroll|retire|update_agent [--wait]")
 	}
 	id, action := pos[0], pos[1]
 	var c store.Command

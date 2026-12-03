@@ -2,7 +2,7 @@
 
 Declarative device management for Linux laptops, VMs and Raspberry Pis, in the spirit of Jamf Pro and Apple's Declarative Device Management. Admins describe desired state; each device reconciles itself and reports back.
 
-Status: **all four steps of the demo plan**. Devices enroll, hold a live mTLS WebSocket connection, receive signed profiles the moment an admin changes them, enforce them (also offline), and report per-declaration status and inventory. Admins work from a web console or `mdmctl`, and can lock, re-enroll or retire a device remotely. Devices install from native .deb/.rpm packages with one command. See [docs/FLEET.md](docs/FLEET.md) to set up a real fleet and [docs/DEMO.md](docs/DEMO.md) for the demo script.
+Status: **all four steps of the demo plan**. Devices enroll, hold a live mTLS WebSocket connection, receive signed profiles the moment an admin changes them, enforce them (also offline), and report per-declaration status and inventory. Admins work from a web console or `mdmctl`, and can lock, re-enroll or retire a device remotely. Devices install from native .deb/.rpm packages with one command. Agents update themselves to the server's version, and `scripts/upgrade-server.sh` upgrades the server with a backup first. See [docs/FLEET.md](docs/FLEET.md) to set up a real fleet, [docs/UPGRADE.md](docs/UPGRADE.md) for upgrades and [docs/DEMO.md](docs/DEMO.md) for the demo script.
 
 ## Components
 
@@ -126,7 +126,7 @@ Actions are signed by the tenant signing key like profiles, checked against the 
 
 `make cross` produces static binaries for `linux/amd64` (laptops, VMs) and `linux/arm64` (Raspberry Pi 3/4/5 on 64-bit Raspberry Pi OS or Ubuntu) in `dist/`.
 
-`make packages` turns the agent into `mdm-agent` packages in `dist/packages`: `.deb` for Ubuntu, Debian and Raspberry Pi OS and `.rpm` for Fedora, each for amd64 and arm64. It needs `dpkg-deb` and `rpmbuild` (`apt install rpm` on Debian/Ubuntu). Set the version with `PKG_VERSION=...`. The packages install the binary and the systemd unit, restart an enrolled agent on upgrade, and keep the enrollment on removal.
+`make packages` turns the agent into `mdm-agent` packages in `dist/packages`: `.deb` for Ubuntu, Debian and Raspberry Pi OS and `.rpm` for Fedora, each for amd64 and arm64. It needs `dpkg-deb` and `rpmbuild` (`apt install rpm` on Debian/Ubuntu). The version comes from the `VERSION` file. The packages install the binary and the systemd unit, restart an enrolled agent on upgrade, and keep the enrollment on removal.
 
 Start `mdm-server` with `--downloads-dir dist/packages` (the Docker image does this by itself) and devices install with one command, which the console's **Enroll a device** dialog shows ready to copy:
 

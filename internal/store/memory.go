@@ -27,6 +27,7 @@ type Memory struct {
 	pol      *memPolicies
 	self     *memSelfService
 	install  string
+	settings map[string]string
 }
 
 // NewMemory returns an empty in-memory store.
@@ -51,6 +52,22 @@ func (m *Memory) SetInstallID(_ context.Context, id string) error {
 	if m.install == "" {
 		m.install = id
 	}
+	return nil
+}
+
+func (m *Memory) Setting(_ context.Context, key string) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.settings[key], nil
+}
+
+func (m *Memory) PutSetting(_ context.Context, key, value string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.settings == nil {
+		m.settings = map[string]string{}
+	}
+	m.settings[key] = value
 	return nil
 }
 

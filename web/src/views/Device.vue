@@ -81,6 +81,7 @@ const copy: Record<Action, { title: string; button: string; body: string; danger
   lock: { title: 'Lock this device?', button: 'Lock now', body: 'Every desktop session on the device locks right away. Users unlock with their own password.' },
   reenroll: { title: 'Re-enroll this device?', body: 'The device makes a new key and gets a new certificate. Its current certificate stops working once that is done.', button: 'Re-enroll' },
   retire: { title: 'Retire this device?', danger: true, body: 'The agent removes the configuration it manages (screen lock settings, SSH drop-in), deletes its enrollment and stops. The device leaves the fleet and would have to enroll again. Firewall and package changes are left as they are.', button: 'Retire device' },
+  update_agent: { title: 'Update the agent?', body: 'The device downloads the newest agent package from this server, checks it and installs it. The agent restarts and reconnects within a minute; its settings and enrollment stay.', button: 'Update agent' },
   revoke: { title: 'Revoke this device?', danger: true, body: 'The device can no longer connect. Its configuration stays on the device. Use this for a lost or compromised device.', button: 'Revoke' },
 }
 
@@ -100,7 +101,7 @@ async function run() {
   }
 }
 
-const actionNames: Record<string, string> = { lock: 'Lock', reenroll: 'Re-enroll', retire: 'Retire' }
+const actionNames: Record<string, string> = { lock: 'Lock', reenroll: 'Re-enroll', retire: 'Retire', update_agent: 'Agent update' }
 import { domainTitle, useCatalog } from '../catalog'
 useCatalog()
 </script>
@@ -117,6 +118,7 @@ useCatalog()
       </h1>
     </div>
     <div v-if="d && !removed" class="actions">
+      <button v-if="d.agent_outdated && !d.agent_manual_update" :disabled="!!openCommand" @click="confirming = 'update_agent'">Update agent</button>
       <button :disabled="!!openCommand" @click="confirming = 'lock'">Lock</button>
       <button :disabled="!!openCommand" @click="confirming = 'reenroll'">Re-enroll</button>
       <button class="danger" :disabled="!!openCommand" @click="confirming = 'retire'">Retire</button>
@@ -138,7 +140,7 @@ useCatalog()
           <dt>OS</dt><dd>{{ d.os_pretty_name }}</dd>
           <dt>Kernel</dt><dd class="mono">{{ d.kernel || '—' }}</dd>
           <dt>Architecture</dt><dd>{{ d.arch }}</dd>
-          <dt>Agent</dt><dd class="mono">{{ d.agent_version }}</dd>
+          <dt>Agent</dt><dd class="mono">{{ d.agent_version }} <span v-if="d.agent_manual_update" class="badge warn" title="This agent is too old to update itself. Run the install command on the device once more; any enrollment string from this server works.">reinstall to update</span><span v-else-if="d.agent_outdated" class="badge warn">update available</span></dd>
           <dt>Device ID</dt><dd class="mono">{{ d.id }}</dd>
           <dt>Certificate</dt><dd class="mono">{{ d.cert_serial }}</dd>
           <dt>Enrolled</dt><dd>{{ when(d.enrolled_at) }}</dd>
@@ -158,7 +160,7 @@ useCatalog()
             <thead><tr><th>Action</th><th>State</th><th>When</th></tr></thead>
             <tbody>
               <tr v-for="c in commands.slice(0, 8)" :key="c.id">
-                <td>{{ actionNames[c.action] }}<div v-if="c.detail" class="muted" style="font-size: 12.5px">{{ c.detail }}</div></td>
+                <td>{{ actionNames[c.action] }}<span v-if="c.version" class="mono"> to {{ c.version }}</span><div v-if="c.detail" class="muted" style="font-size: 12.5px">{{ c.detail }}</div></td>
                 <td><StateBadge :state="c.state" /></td>
                 <td>{{ ago(c.updated_at) }}</td>
               </tr>
