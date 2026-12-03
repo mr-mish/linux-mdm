@@ -64,9 +64,10 @@ else
 	die "neither dpkg nor rpm found; this installer supports Debian, Ubuntu, Raspberry Pi OS and Fedora"
 fi
 
-if [ -f /var/lib/linux-mdm/enrollment.json ]; then
+if [ -f /var/lib/linux-mdm/enrollment.json ] && [ ! -f /var/lib/linux-mdm/revoked ]; then
 	echo "This device is already enrolled; keeping its enrollment."
 else
+	# A revoked enrollment is moved aside by enroll, which starts over.
 	mdm-agent enroll "$enrollment"
 fi
 

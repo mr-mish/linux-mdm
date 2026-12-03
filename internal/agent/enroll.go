@@ -60,12 +60,20 @@ func pinnedTLS(serverName, fingerprint string) *tls.Config {
 // Enroll enrolls this device using an enrollment string and writes the
 // resulting identity into stateDir.
 func Enroll(ctx context.Context, enrollment string, stateDir string, info protocol.DeviceInfo) (*Enrollment, error) {
-	if IsEnrolled(stateDir) {
-		return nil, fmt.Errorf("already enrolled (state in %s); remove it to re-enroll", stateDir)
-	}
 	ei, err := protocol.ParseEnrollment(enrollment)
 	if err != nil {
 		return nil, err
+	}
+	if IsEnrolled(stateDir) {
+		if !IsRevoked(stateDir) {
+			return nil, fmt.Errorf("already enrolled (state in %s); remove it to re-enroll", stateDir)
+		}
+		// The server revoked this device, so its identity is useless.
+		// Keep it aside rather than deleting it, and start over.
+		aside := fmt.Sprintf("%s.revoked-%s", strings.TrimRight(stateDir, "/"), time.Now().UTC().Format("20060102-150405"))
+		if err := os.Rename(stateDir, aside); err != nil {
+			return nil, fmt.Errorf("move the revoked enrollment aside: %w", err)
+		}
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(ei.ServerURL, "/")+"/v1/enroll", nil)
 	if err != nil {

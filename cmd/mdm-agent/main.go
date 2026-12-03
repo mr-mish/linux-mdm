@@ -84,6 +84,15 @@ func main() {
 					log.Info("this device was retired; the agent will not start again until it is re-enrolled")
 					err = nil
 				}
+				if errors.Is(err, agent.ErrRevoked) {
+					// Restarting can't help: stop for good (the unit doesn't
+					// restart on this exit code) and let enroll start over.
+					if merr := agent.MarkRevoked(*stateDir); merr != nil {
+						log.Warn("could not mark the enrollment revoked", "err", merr)
+					}
+					log.Error("the server revoked this device; the agent stops. Enroll it again with a new enrollment string: sudo mdm-agent enroll STRING && sudo systemctl restart mdm-agent")
+					os.Exit(exitRevoked)
+				}
 			}
 		}
 	case "status":
@@ -108,6 +117,10 @@ func main() {
 		os.Exit(1)
 	}
 }
+
+// exitRevoked is the exit code for a revoked device. The systemd unit
+// lists it in RestartPreventExitStatus.
+const exitRevoked = 3
 
 // runPolicy asks the running agent to run policies, like `jamf policy`.
 func runPolicy(ctx context.Context, dir string, args []string) error {
