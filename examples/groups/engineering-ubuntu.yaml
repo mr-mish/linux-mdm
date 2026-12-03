@@ -1,0 +1,14 @@
+# A smart group: devices join and leave as their inventory changes.
+# "and" binds tighter than "or"; open/close add brackets.
+#   mdmctl group apply -f examples/groups/engineering-ubuntu.yaml
+name: engineering-ubuntu
+description: Ubuntu devices owned by Engineering
+smart: true
+criteria:
+  - field: ea.department
+    operator: is
+    value: Engineering
+  - and_or: and
+    field: os.id
+    operator: is
+    value: ubuntu

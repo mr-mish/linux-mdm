@@ -76,8 +76,8 @@ type Store interface {
 	GetProfile(ctx context.Context, tenantID, name string) (*Profile, error)
 	ListProfiles(ctx context.Context, tenantID string) ([]Profile, error)
 	DeleteProfile(ctx context.Context, tenantID, name string) error
-	// SetAssignments replaces a profile's targets (device IDs or AssignAll).
-	SetAssignments(ctx context.Context, tenantID, profile string, targets []string) error
+	// SetAssignments replaces a profile's scope.
+	SetAssignments(ctx context.Context, tenantID, profile string, scope Scope) error
 	// DeviceDeclarations returns every declaration assigned to a device.
 	DeviceDeclarations(ctx context.Context, tenantID, deviceID string) ([]AssignedDeclaration, error)
 
@@ -94,6 +94,20 @@ type Store interface {
 	SetDeviceCert(ctx context.Context, id, serial string) error
 	// RetireDevice marks a device retired and revoked.
 	RetireDevice(ctx context.Context, id string, at time.Time) error
+
+	// PutGroup creates or replaces a group. A static group's members are
+	// replaced; a smart group's members are left for SetGroupMembers.
+	PutGroup(ctx context.Context, tenantID string, g *Group) error
+	GetGroup(ctx context.Context, tenantID, name string) (*Group, error)
+	ListGroups(ctx context.Context, tenantID string) ([]Group, error)
+	DeleteGroup(ctx context.Context, tenantID, name string) error
+	// SetGroupMembers replaces a group's members (device IDs).
+	SetGroupMembers(ctx context.Context, tenantID, name string, members []string) error
+
+	PutAttribute(ctx context.Context, tenantID string, a *Attribute) error
+	GetAttribute(ctx context.Context, tenantID, name string) (*Attribute, error)
+	ListAttributes(ctx context.Context, tenantID string) ([]Attribute, error)
+	DeleteAttribute(ctx context.Context, tenantID, name string) error
 
 	AppendAudit(ctx context.Context, e AuditEntry) error
 	ListAudit(ctx context.Context, tenantID string, limit int) ([]AuditEntry, error)

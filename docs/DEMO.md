@@ -50,6 +50,14 @@ Open **Profiles → New profile**, name it `lockdown`, keep **Report only**, and
 
 Click the **YAML** tab to show the same profile as a file, and **Download YAML**. Back on **Devices**, open one: the new restrictions show what would change. Switch the profile to **Enforce** and save. On the Ubuntu laptop, try to log in five times with a wrong password for a test account (not your own) at the console or with `su - testuser`: the account locks. It unlocks after 15 minutes, or right away with `sudo faillock --user testuser --reset`.
 
+## 4c. Target by group (2 min)
+
+1. Attributes → New attribute: `department`, Pop-up menu, choices Engineering and Sales (or `mdmctl attribute apply -f examples/attributes/department.yaml`). Add `examples/attributes/uptime-days.yaml` too, and point out that every device reports `uptime_days` within a check-in.
+2. On two device pages, set department to Engineering.
+3. Groups → New smart group `engineering-ubuntu`: `ea.department is Engineering` and `os.id is ubuntu`. The preview lists the matching devices as you type.
+4. Open a profile, assign it to the group, and exclude a static group `kiosks`. Save.
+5. Change one device's department to Sales: it leaves the group within seconds, its page no longer lists the group, and the profile drops off its declarations (settings already applied stay until phase 3 adds removal).
+
 ## 5. Drift and self-healing (2 min)
 
 On the Ubuntu laptop: `sudo ufw disable`. On the Fedora VM: `sudo systemctl stop firewalld`.

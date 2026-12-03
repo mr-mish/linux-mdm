@@ -1,0 +1,9 @@
+# A script extension attribute. Every device runs it about once an hour as
+# root and reports what it prints, here inside <result></result> tags.
+name: uptime_days
+description: Days since the last reboot
+data_type: integer
+input_type: script
+script: |
+  #!/bin/sh
+  echo "<result>$(awk '{print int($1/86400)}' /proc/uptime)</result>"

@@ -57,6 +57,8 @@ onUnmounted(() => unauthorized.removeEventListener('unauthorized', onUnauthorize
       </div>
       <RouterLink to="/devices">Devices</RouterLink>
       <RouterLink to="/profiles">Profiles</RouterLink>
+      <RouterLink to="/groups">Groups</RouterLink>
+      <RouterLink to="/attributes">Attributes</RouterLink>
       <RouterLink to="/audit">Audit log</RouterLink>
       <div class="spacer" />
       <a href="#" @click.prevent="signOut">Sign out</a>

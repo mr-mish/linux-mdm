@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mr-mish/linux-mdm/internal/pki"
@@ -64,7 +65,10 @@ type Config struct {
 
 	DeviceCertValidity time.Duration
 	Heartbeat          time.Duration
-	Logger             *slog.Logger
+	// GroupRefresh is how often smart groups are re-evaluated without a
+	// trigger, for time-based criteria. Default 5 minutes.
+	GroupRefresh time.Duration
+	Logger       *slog.Logger
 }
 
 // Server is the linux-mdm server.
@@ -74,6 +78,8 @@ type Server struct {
 	hub    *hub
 	mux    *http.ServeMux
 	tlsCfg *tls.Config
+	// groupMu serialises smart group re-evaluation.
+	groupMu sync.Mutex
 }
 
 // New validates the config and builds a server.
@@ -92,6 +98,9 @@ func New(cfg Config) (*Server, error) {
 	}
 	if cfg.Heartbeat == 0 {
 		cfg.Heartbeat = 30 * time.Second
+	}
+	if cfg.GroupRefresh == 0 {
+		cfg.GroupRefresh = 5 * time.Minute
 	}
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
@@ -143,6 +152,7 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 		ErrorLog:          slog.NewLogLogger(s.log.Handler(), slog.LevelDebug),
 	}
 	s.cfg.Notifier.Subscribe(ctx, s.onChange)
+	go s.refreshLoop(ctx, s.cfg.GroupRefresh)
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(tls.NewListener(ln, s.tlsCfg)) }()
 	select {
@@ -183,6 +193,17 @@ func (s *Server) routes() {
 	m.HandleFunc("DELETE /v1/admin/profiles/{name}", s.admin(s.handleDeleteProfile))
 	m.HandleFunc("PUT /v1/admin/profiles/{name}/assignments", s.admin(s.handleAssign))
 	m.HandleFunc("GET /v1/admin/audit", s.admin(s.handleAudit))
+	m.HandleFunc("GET /v1/admin/groups", s.admin(s.handleListGroups))
+	m.HandleFunc("POST /v1/admin/groups/preview", s.admin(s.handlePreviewGroup))
+	m.HandleFunc("GET /v1/admin/groups/{name}", s.admin(s.handleGetGroup))
+	m.HandleFunc("PUT /v1/admin/groups/{name}", s.admin(s.handlePutGroup))
+	m.HandleFunc("DELETE /v1/admin/groups/{name}", s.admin(s.handleDeleteGroup))
+	m.HandleFunc("GET /v1/admin/inventory/fields", s.admin(s.handleInventoryFields))
+	m.HandleFunc("GET /v1/admin/attributes", s.admin(s.handleListAttributes))
+	m.HandleFunc("GET /v1/admin/attributes/{name}", s.admin(s.handleGetAttribute))
+	m.HandleFunc("PUT /v1/admin/attributes/{name}", s.admin(s.handlePutAttribute))
+	m.HandleFunc("DELETE /v1/admin/attributes/{name}", s.admin(s.handleDeleteAttribute))
+	m.HandleFunc("PUT /v1/admin/devices/{id}/attributes/{name}", s.admin(s.handleSetAttributeValue))
 	m.Handle("GET /", s.console())
 	s.mux = m
 }

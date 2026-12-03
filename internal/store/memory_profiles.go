@@ -18,6 +18,8 @@ type memState struct {
 	highest  map[string]uint64      // tenant/identifier
 	status   map[string]map[string]DeclarationStatus
 	items    map[string]map[string]StatusItem
+	groups   map[string]*Group     // tenant/name
+	attrs    map[string]*Attribute // tenant/name
 }
 
 func (m *Memory) ext() *memState {
@@ -27,6 +29,8 @@ func (m *Memory) ext() *memState {
 			highest:  map[string]uint64{},
 			status:   map[string]map[string]DeclarationStatus{},
 			items:    map[string]map[string]StatusItem{},
+			groups:   map[string]*Group{},
+			attrs:    map[string]*Attribute{},
 		}
 	}
 	return m.x
@@ -74,7 +78,7 @@ func (m *Memory) PutProfile(_ context.Context, tenantID string, p *Profile) erro
 		x.profiles[key] = mp
 	}
 	mp.Name, mp.Enforcement, mp.Declarations, mp.UpdatedAt = p.Name, p.Enforcement, decls, m.now()
-	p.Declarations, p.Targets, p.UpdatedAt = slices.Clone(decls), slices.Clone(mp.Targets), mp.UpdatedAt
+	p.Declarations, p.Targets, p.Exclusions, p.UpdatedAt = slices.Clone(decls), slices.Clone(mp.Targets), slices.Clone(mp.Exclusions), mp.UpdatedAt
 	return nil
 }
 
@@ -86,7 +90,7 @@ func (m *Memory) GetProfile(_ context.Context, tenantID, name string) (*Profile,
 		return nil, ErrNotFound
 	}
 	p := mp.Profile
-	p.Declarations, p.Targets = slices.Clone(p.Declarations), slices.Clone(p.Targets)
+	p.Declarations, p.Targets, p.Exclusions = slices.Clone(p.Declarations), slices.Clone(p.Targets), slices.Clone(p.Exclusions)
 	return &p, nil
 }
 
@@ -97,7 +101,7 @@ func (m *Memory) ListProfiles(_ context.Context, tenantID string) ([]Profile, er
 	for _, mp := range m.ext().profiles {
 		if mp.tenantID == tenantID {
 			p := mp.Profile
-			p.Declarations, p.Targets = slices.Clone(p.Declarations), slices.Clone(p.Targets)
+			p.Declarations, p.Targets, p.Exclusions = slices.Clone(p.Declarations), slices.Clone(p.Targets), slices.Clone(p.Exclusions)
 			out = append(out, p)
 		}
 	}
@@ -116,16 +120,19 @@ func (m *Memory) DeleteProfile(_ context.Context, tenantID, name string) error {
 	return nil
 }
 
-func (m *Memory) SetAssignments(_ context.Context, tenantID, profile string, targets []string) error {
+func (m *Memory) SetAssignments(_ context.Context, tenantID, profile string, scope Scope) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	mp, ok := m.ext().profiles[tenantID+"/"+profile]
 	if !ok {
 		return ErrNotFound
 	}
-	t := slices.Clone(targets)
-	sort.Strings(t)
-	mp.Targets = slices.Compact(t)
+	norm := func(l []string) []string {
+		t := slices.Clone(l)
+		sort.Strings(t)
+		return slices.Compact(t)
+	}
+	mp.Targets, mp.Exclusions = norm(scope.Targets), norm(scope.Exclusions)
 	return nil
 }
 
@@ -133,8 +140,22 @@ func (m *Memory) DeviceDeclarations(_ context.Context, tenantID, deviceID string
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var out []AssignedDeclaration
-	for _, mp := range m.ext().profiles {
-		if mp.tenantID != tenantID || !(slices.Contains(mp.Targets, AssignAll) || slices.Contains(mp.Targets, deviceID)) {
+	x := m.ext()
+	matches := func(list []string) bool {
+		for _, t := range list {
+			if t == AssignAll || t == deviceID {
+				return true
+			}
+			if g, ok := GroupName(t); ok {
+				if mg, ok := x.groups[tenantID+"/"+g]; ok && slices.Contains(mg.Members, deviceID) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	for _, mp := range x.profiles {
+		if mp.tenantID != tenantID || !matches(mp.Targets) || matches(mp.Exclusions) {
 			continue
 		}
 		for _, d := range mp.Declarations {

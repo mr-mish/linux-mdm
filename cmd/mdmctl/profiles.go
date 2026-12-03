@@ -33,7 +33,7 @@ func profileApply(args []string) {
 	var p store.Profile
 	call("PUT", "/v1/admin/profiles/"+pf.Name, server.ProfileRequest{Enforcement: pf.Enforcement, Declarations: pf.Declarations}, &p)
 	if len(pf.AssignTo) > 0 {
-		call("PUT", "/v1/admin/profiles/"+pf.Name+"/assignments", server.AssignRequest{Targets: pf.Targets}, &p)
+		call("PUT", "/v1/admin/profiles/"+pf.Name+"/assignments", server.AssignRequest{Targets: pf.Targets, Exclusions: pf.Exclusions}, &p)
 	}
 	fmt.Printf("Profile %s (%s):\n", p.Name, p.Enforcement)
 	for _, d := range p.Declarations {
@@ -89,24 +89,37 @@ func (m *multi) Set(v string) error { *m = append(*m, v); return nil }
 
 func profileAssign(args []string) {
 	if len(args) < 1 || strings.HasPrefix(args[0], "-") {
-		die("usage: mdmctl profile assign NAME (--all | --device ID ...)")
+		die("usage: mdmctl profile assign NAME [--all] [--group NAME] [--device ID] [--exclude-group NAME] [--exclude-device ID]")
 	}
 	name := args[0]
 	fs := flag.NewFlagSet("profile assign", flag.ExitOnError)
 	all := fs.Bool("all", false, "assign to every device")
-	var devices multi
+	var devices, groups, xdevices, xgroups multi
 	fs.Var(&devices, "device", "device ID (repeatable)")
+	fs.Var(&groups, "group", "device group (repeatable)")
+	fs.Var(&xdevices, "exclude-device", "device ID to leave out (repeatable)")
+	fs.Var(&xgroups, "exclude-group", "device group to leave out (repeatable)")
 	fs.Parse(args[1:])
 	targets := []string(devices)
 	if *all {
 		targets = append(targets, store.AssignAll)
 	}
+	for _, g := range groups {
+		targets = append(targets, store.GroupTarget(g))
+	}
 	if len(targets) == 0 {
-		die("give --all or at least one --device")
+		die("give --all, --group or --device")
+	}
+	exclusions := []string(xdevices)
+	for _, g := range xgroups {
+		exclusions = append(exclusions, store.GroupTarget(g))
 	}
 	var p store.Profile
-	call("PUT", "/v1/admin/profiles/"+name+"/assignments", server.AssignRequest{Targets: targets}, &p)
+	call("PUT", "/v1/admin/profiles/"+name+"/assignments", server.AssignRequest{Targets: targets, Exclusions: exclusions}, &p)
 	fmt.Printf("Profile %s assigned to: %s\n", p.Name, strings.Join(p.Targets, ", "))
+	if len(p.Exclusions) > 0 {
+		fmt.Printf("Except: %s\n", strings.Join(p.Exclusions, ", "))
+	}
 }
 
 func profileList() {
@@ -118,6 +131,9 @@ func profileList() {
 		targets := strings.Join(p.Targets, ", ")
 		if targets == "" {
 			targets = "-"
+		}
+		if len(p.Exclusions) > 0 {
+			targets += " except " + strings.Join(p.Exclusions, ", ")
 		}
 		fmt.Fprintf(w, "%s\t%s\t%d\t%s\t%s\n", p.Name, p.Enforcement, len(p.Declarations), targets, p.UpdatedAt.Local().Format(time.DateTime))
 	}

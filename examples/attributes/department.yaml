@@ -1,0 +1,8 @@
+# A pop-up extension attribute an admin sets per device:
+#   mdmctl attribute apply -f examples/attributes/department.yaml
+#   mdmctl attribute set dev_... department Engineering
+name: department
+description: Team that owns the device
+data_type: string
+input_type: popup
+choices: [Engineering, Sales, Support, Finance]

@@ -1,0 +1,5 @@
+# A static group: the devices you list, by hostname or device ID.
+name: kiosks
+description: Front desk machines
+smart: false
+members: []

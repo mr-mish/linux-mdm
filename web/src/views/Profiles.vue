@@ -33,11 +33,20 @@ async function onFile(e: Event) {
   }
 }
 
+function scopeLabel(list: string[]) {
+  const groups = list.filter((x) => x.startsWith('group:')).map((x) => x.slice(6))
+  const devs = list.length - groups.length
+  const parts = [...groups]
+  if (devs) parts.push(`${devs} device${devs === 1 ? '' : 's'}`)
+  return parts.join(', ')
+}
+
 function targetLabel(p: Profile) {
   const t = p.targets ?? []
-  if (t.includes('all')) return 'All devices'
   if (!t.length) return 'Not assigned'
-  return `${t.length} device${t.length === 1 ? '' : 's'}`
+  const base = t.includes('all') ? 'All devices' : scopeLabel(t)
+  const x = p.exclusions ?? []
+  return x.length ? `${base}, except ${scopeLabel(x)}` : base
 }
 
 function open(p: Profile) {

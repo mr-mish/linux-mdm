@@ -37,6 +37,9 @@ type Engine struct {
 	Interval      time.Duration // periodic reconcile; default 5m
 	SnapshotEvery time.Duration // full inventory snapshot; default 24h
 	Log           *slog.Logger
+	// RunScript runs extension attribute scripts. Defaults to running
+	// them on the host.
+	RunScript ScriptRunner
 
 	mu        sync.Mutex
 	bundle    *protocol.Bundle
@@ -47,6 +50,7 @@ type Engine struct {
 	needFull  bool
 	lastFull  time.Time
 	pending   *protocol.StatusReport
+	attrs     map[string]attrResult // extension attributes, by name
 
 	kick  chan struct{}
 	ready chan struct{}
@@ -69,6 +73,9 @@ func NewEngine(e *Engine) (*Engine, error) {
 	}
 	if e.Facts == nil {
 		e.Facts = func() map[string]any { return nil }
+	}
+	if e.RunScript == nil {
+		e.RunScript = RunScript(e.Dir)
 	}
 	e.seen = map[string]uint64{}
 	e.sentItems = map[string]string{}
@@ -244,6 +251,9 @@ func (e *Engine) Reconcile(ctx context.Context) {
 	sort.Strings(names)
 	for _, n := range names {
 		add(e.Plugins[n].StatusItems(ctx))
+	}
+	if b != nil {
+		add(e.attributeItems(ctx, b.Items))
 	}
 
 	e.mu.Lock()

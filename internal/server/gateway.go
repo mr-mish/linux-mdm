@@ -173,6 +173,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 		log.Error("update device info", "err", err)
 	}
 	s.touch(ctx, deviceID)
+	s.refreshGroups(ctx, deviceID)
 
 	welcome, _ := protocol.NewEnvelope(protocol.TypeWelcome, protocol.Welcome{
 		DeviceID:          deviceID,

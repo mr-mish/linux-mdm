@@ -71,11 +71,21 @@ Every domain has a catalog entry (labels, help, limits, a recommended starting v
 
 Each device reports every declaration as `applied`, `drifted`, `failed` or `unsupported` (with a reason), plus inventory items (OS, kernel, arch, firewall, SSH, GNOME) whenever they change and as a full snapshot daily. Two profiles that configure the same domain for the same device are rejected at assignment time.
 
+## Groups, scope and extension attributes
+
+A profile is assigned to **targets** and can leave out **exclusions**. Each is `all`, a device (hostname or ID) or `group:NAME`, and an exclusion always wins. In YAML these are `assign_to:` and `exclude:`; on the command line `mdmctl profile assign NAME --group G --exclude-group K --exclude-device HOST`.
+
+- **Static groups** hold the devices you list ([`examples/groups/kiosks.yaml`](examples/groups/kiosks.yaml)).
+- **Smart groups** hold the devices whose inventory matches criteria rows: and/or, brackets, a field, an operator (`is`, `like`, `matches regex`, `greater than`, `before`, `more than x days ago`, …) and a value ([`examples/groups/engineering-ubuntu.yaml`](examples/groups/engineering-ubuntu.yaml)). "and" binds tighter than "or". Fields are any inventory item, `device.*`, `os.*`, `compliance.issues` and extension attributes; `mdmctl inventory fields` lists them. Membership is recomputed whenever a device reports, when a group or attribute value changes, and every 5 minutes, and a change pushes new bundles straight away.
+- **Extension attributes** add inventory. A `script` attribute runs on every device as root about once an hour (30 s limit) and reports what it prints, or the text inside `<result></result>` ([`examples/attributes/uptime-days.yaml`](examples/attributes/uptime-days.yaml)). `text` and `popup` attributes are set by an admin with `mdmctl attribute set DEVICE NAME VALUE` or on the device page ([`examples/attributes/department.yaml`](examples/attributes/department.yaml)). Values show up as `ea.NAME`.
+
+Two profiles that configure the same domain must not reach the same device. Saving catches overlaps visible today; if a smart group brings two such profiles together later, the device gets the one whose name sorts first and the other shows as `conflict`.
+
 Changes reach devices immediately: the server publishes over Postgres `LISTEN/NOTIFY`, so it works with several server nodes. Bundles are signed; the agent rejects anything not signed by a key the tenant root certified, and any declaration that goes back to an older version.
 
 ## Console
 
-`mdm-server` serves the admin console at `/`. It shows the fleet with live online state and per-device compliance, each device's declarations, inventory and action history, lets you build profiles from the restriction catalog with forms, or edit, upload and download them as YAML (the same format `mdmctl profile apply` reads), assign them (changes push within seconds), enroll new devices and read the audit log. It signs in with the admin token and keeps it only for the browser tab.
+`mdm-server` serves the admin console at `/`. It shows the fleet with live online state and per-device compliance, each device's declarations, inventory and action history, lets you build profiles from the restriction catalog with forms, or edit, upload and download them as YAML (the same format `mdmctl profile apply` reads), assign them to groups and devices with exclusions (changes push within seconds), build static and smart groups with a live preview of matching devices, define extension attributes and set their values per device, enroll new devices and read the audit log. It signs in with the admin token and keeps it only for the browser tab.
 
 For console development: `cd web && npm ci && MDM_SERVER=https://localhost:8443 npm run dev` proxies the API to a running server.
 

@@ -1,6 +1,6 @@
 // Typed client for the mdm-server admin API.
 
-export type DeclState = 'applied' | 'drifted' | 'failed' | 'unsupported' | 'pending'
+export type DeclState = 'applied' | 'drifted' | 'failed' | 'unsupported' | 'pending' | 'conflict'
 
 export interface Device {
   id: string
@@ -43,6 +43,7 @@ export interface DeviceStatus {
   device: Device
   declarations: DeclarationView[]
   items: StatusItem[]
+  groups: string[]
 }
 
 export interface Command {
@@ -68,6 +69,46 @@ export interface Profile {
   enforcement: 'report' | 'remediate'
   declarations: Declaration[]
   targets: string[]
+  exclusions?: string[]
+  updated_at: string
+}
+
+// A smart group criterion row, as Jamf Pro lays them out.
+export interface Criterion {
+  and_or?: 'and' | 'or'
+  open?: boolean
+  field: string
+  operator: string
+  value: string
+  close?: boolean
+}
+
+export interface Group {
+  name: string
+  description: string
+  smart: boolean
+  criteria: Criterion[]
+  members: string[]
+  updated_at: string
+  used_by?: string[]
+}
+
+export interface InventoryField {
+  key: string
+  type: 'string' | 'integer' | 'date' | 'boolean'
+  operators: string[]
+  values?: string[]
+  attribute?: boolean
+}
+
+export interface Attribute {
+  name: string
+  description: string
+  data_type: 'string' | 'integer' | 'date'
+  input_type: 'script' | 'text' | 'popup'
+  script?: string
+  choices?: string[]
+  enabled: boolean
   updated_at: string
 }
 
@@ -121,6 +162,8 @@ export interface ProfileFile {
   assign_to?: string[]
   declarations: ConfigDeclaration[]
   targets?: string[]
+  exclude?: string[]
+  exclusions?: string[]
 }
 
 export interface AuditEntry {
@@ -218,8 +261,21 @@ export const api = {
   putProfile: (name: string, enforcement: string, declarations: ConfigDeclaration[]) =>
     call<Profile>('PUT', `/v1/admin/profiles/${encodeURIComponent(name)}`, { enforcement, declarations }),
   deleteProfile: (name: string) => call<void>('DELETE', `/v1/admin/profiles/${encodeURIComponent(name)}`),
-  assign: (name: string, targets: string[]) =>
-    call<Profile>('PUT', `/v1/admin/profiles/${encodeURIComponent(name)}/assignments`, { targets }),
+  assign: (name: string, targets: string[], exclusions: string[] = []) =>
+    call<Profile>('PUT', `/v1/admin/profiles/${encodeURIComponent(name)}/assignments`, { targets, exclusions }),
+  groups: () => call<Group[]>('GET', '/v1/admin/groups'),
+  group: (name: string) => call<Group>('GET', `/v1/admin/groups/${encodeURIComponent(name)}`),
+  putGroup: (name: string, g: { description: string; smart: boolean; criteria: Criterion[]; members: string[] }) =>
+    call<Group>('PUT', `/v1/admin/groups/${encodeURIComponent(name)}`, g),
+  deleteGroup: (name: string) => call<void>('DELETE', `/v1/admin/groups/${encodeURIComponent(name)}`),
+  previewGroup: (criteria: Criterion[]) => call<{ members: string[] }>('POST', '/v1/admin/groups/preview', { criteria }),
+  inventoryFields: () => call<InventoryField[]>('GET', '/v1/admin/inventory/fields'),
+  attributes: () => call<Attribute[]>('GET', '/v1/admin/attributes'),
+  putAttribute: (name: string, a: Omit<Attribute, 'name' | 'updated_at'>) =>
+    call<Attribute>('PUT', `/v1/admin/attributes/${encodeURIComponent(name)}`, a),
+  deleteAttribute: (name: string) => call<void>('DELETE', `/v1/admin/attributes/${encodeURIComponent(name)}`),
+  setAttributeValue: (device: string, name: string, value: string) =>
+    call<{ key: string; value: string }>('PUT', `/v1/admin/devices/${encodeURIComponent(device)}/attributes/${encodeURIComponent(name)}`, { value }),
   audit: () => call<AuditEntry[]>('GET', '/v1/admin/audit'),
   catalog: () => call<Catalog>('GET', '/v1/admin/catalog'),
   parseYAML: (yaml: string) => call<ProfileFile>('POST', '/v1/admin/profiles/yaml/parse', new Raw(yaml)),
