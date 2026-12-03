@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { setFlash, takeFlash } from '../flash'
 import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { api, type Attribute } from '../api'
@@ -17,7 +18,7 @@ const choices = ref('')
 const enabled = ref(true)
 
 const error = ref('')
-const notice = ref('')
+const notice = ref(takeFlash())
 const busy = ref(false)
 const loading = ref(!!props.name)
 const deleting = ref(false)
@@ -64,6 +65,7 @@ async function save() {
     notice.value = inputType.value === 'script' ? 'Saved. Devices run the script at their next check-in.' : 'Saved. Set values for each device on its page.'
     if (isNew.value) {
       isNew.value = false
+      setFlash(notice.value)
       router.replace(`/attributes/edit/${encodeURIComponent(n)}`)
     }
   } catch (e) {

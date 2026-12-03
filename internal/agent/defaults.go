@@ -60,7 +60,7 @@ func Facts() map[string]any {
 // NewDefault builds an agent with the real host plugins and engine.
 // interval is how often the agent re-checks the host for drift (0 = 5m).
 func NewDefault(id *Identity, stateDir string, interval time.Duration, log *slog.Logger) (*Agent, error) {
-	a := &Agent{ID: id, Info: osinfo.Collect, Log: log, Dir: stateDir, Lock: LockSessions(sys.Real{})}
+	a := &Agent{ID: id, Info: osinfo.Collect, Log: log, Dir: stateDir, Lock: LockSessions(sys.Real{}), Control: true}
 	eng, err := NewEngine(&Engine{
 		Dir:      stateDir,
 		DeviceID: id.DeviceID,
@@ -69,6 +69,12 @@ func NewDefault(id *Identity, stateDir string, interval time.Duration, log *slog
 		Facts:    Facts,
 		Interval: interval,
 		Log:      log,
+		Host:     sys.Real{},
+
+		BootID:      BootID,
+		Sessions:    Sessions,
+		NetState:    NetState,
+		ConsoleUser: ConsoleUser,
 	})
 	if err != nil {
 		return nil, err

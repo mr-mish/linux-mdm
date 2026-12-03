@@ -1,22 +1,44 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { api, type Attribute, type Command, type DeviceStatus } from '../api'
+import { api, type Attribute, type Command, type DeviceStatus, type PolicyRun } from '../api'
 import { usePoll } from '../poll'
 import { ago, show, when } from '../format'
 import StateBadge from '../components/StateBadge.vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
+import RunLog from '../components/RunLog.vue'
+import { frequencyNames, triggerList } from '../policy'
 
 const props = defineProps<{ id: string }>()
 const status = ref<DeviceStatus | null>(null)
 const commands = ref<Command[]>([])
 const attributes = ref<Attribute[]>([])
+const runs = ref<PolicyRun[]>([])
 
 const { error } = usePoll(async () => {
-  const [s, c, a] = await Promise.all([api.deviceStatus(props.id), api.commands(props.id), api.attributes()])
+  const [s, c, a, r] = await Promise.all([api.deviceStatus(props.id), api.commands(props.id), api.attributes(), api.deviceRuns(props.id, 25)])
   status.value = s
   commands.value = c
   attributes.value = a
+  runs.value = r
 }, 2000)
+
+// Flushing one policy on this device lets it run here again.
+const flushing = ref<string | null>(null)
+const policyNotice = ref('')
+async function flush() {
+  if (!flushing.value) return
+  busy.value = true
+  try {
+    await api.flushPolicy(flushing.value, props.id)
+    policyNotice.value = `Flushed ${flushing.value}. It runs again here at its next trigger.`
+    runs.value = await api.deviceRuns(props.id, 25)
+  } catch (e) {
+    actionError.value = (e as Error).message
+  } finally {
+    busy.value = false
+    flushing.value = null
+  }
+}
 
 // Extension attributes: values come from status items "ea.NAME".
 const attrValue = (name: string) => {
@@ -193,6 +215,29 @@ useCatalog()
     </div>
 
     <div class="card table-wrap">
+      <h2>Policies</h2>
+      <div v-if="policyNotice" class="notice">{{ policyNotice }}</div>
+      <table>
+        <thead><tr><th>Policy</th><th>Triggers</th><th>Frequency</th><th>Last run</th><th /></tr></thead>
+        <tbody>
+          <tr v-for="p in status?.policies ?? []" :key="p.name">
+            <td><RouterLink :to="`/policies/edit/${encodeURIComponent(p.name)}`"><strong>{{ p.name }}</strong></RouterLink> <span class="muted small">v{{ p.version }}</span></td>
+            <td>{{ triggerList(p.triggers, p.custom_event) }}</td>
+            <td>{{ frequencyNames[p.frequency] ?? p.frequency }}</td>
+            <td>
+              <template v-if="p.last_run"><StateBadge :state="p.last_run.status" /> <span class="muted small">{{ ago(p.last_run.finished_at) }}</span></template>
+              <span v-else class="muted">Not run yet</span>
+            </td>
+            <td style="text-align: right"><button v-if="p.last_run && !removed" type="button" class="ghost" @click="flushing = p.name">Flush</button></td>
+          </tr>
+          <tr v-if="!status?.policies?.length"><td colspan="5" class="empty">No policies are scoped to this device.</td></tr>
+        </tbody>
+      </table>
+      <h3 class="small muted" style="margin: 18px 0 6px; text-transform: uppercase; letter-spacing: 0.03em">Run history</h3>
+      <RunLog :runs="runs" show-policy />
+    </div>
+
+    <div class="card table-wrap">
       <h2>Inventory</h2>
       <table>
         <thead><tr><th>Item</th><th>Value</th><th>Updated</th></tr></thead>
@@ -208,6 +253,9 @@ useCatalog()
     </div>
   </template>
 
+  <ConfirmDialog v-if="flushing" :title="`Flush ${flushing} on this device?`" confirm-label="Flush" :busy="busy" @confirm="flush" @cancel="flushing = null">
+    <p style="margin: 0">The device forgets it ran this policy, so a policy that runs once runs again at its next trigger. Its run history here is cleared.</p>
+  </ConfirmDialog>
   <ConfirmDialog
     v-if="confirming"
     :title="copy[confirming].title"

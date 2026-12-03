@@ -83,9 +83,21 @@ Two profiles that configure the same domain must not reach the same device. Savi
 
 Changes reach devices immediately: the server publishes over Postgres `LISTEN/NOTIFY`, so it works with several server nodes. Bundles are signed; the agent rejects anything not signed by a key the tenant root certified, and any declaration that goes back to an older version.
 
+## Scripts and policies
+
+A **script** lives in the library ([`examples/scripts`](examples/scripts)) with a category, notes, labels for its parameters, a time limit (10 minutes by default, up to 2 hours) and optionally the `os.id` values it runs on. Scripts run as root with the interpreter from their `#!` line (`/bin/sh` without one) and get Jamf-style arguments: `$1` is `/`, `$2` the hostname, `$3` the logged-in user, and `$4` to `$11` the values the policy sets.
+
+A **policy** ([`examples/policies`](examples/policies)) is work the agent runs on its own when a trigger fires, as often as its frequency allows, scoped like a profile (targets, groups, exclusions):
+
+- **Triggers:** `check_in` (a timer, every 15 minutes by default; the server's `--check-in` sets 5m, 15m, 30m or 60m), `startup` (after a boot), `login` (a new logind user session, desktop or SSH), `network` (an address appears or goes away), `enrollment` (once, within a day of enrolling) and `custom` (`sudo mdm-agent policy --event NAME`; plain `mdm-agent policy` runs the check-in policies now, like `jamf policy`).
+- **Frequencies:** `once_per_computer` (the default), `once_per_user_per_computer`, `once_per_user` (across all devices), `daily`, `weekly`, `monthly` and `ongoing`. A failed run doesn't count, so it is tried again at the next trigger.
+- **Payloads**, run in this order: scripts marked `before`, packages to install or remove (with per-family names for Debian and Fedora), files and processes (kill by exact name, delete paths, run a command), scripts marked `after`, then maintenance (update inventory and extension attributes).
+
+Every run reports its status and output (up to 64 KB). `mdmctl policy runs NAME [--device DEVICE]` and the console's policy and device pages show them. `mdmctl policy flush NAME [--device DEVICE]` clears the history so a policy that ran once runs again. A script or group a policy uses can't be deleted, and changing a script reaches devices with its policies straight away.
+
 ## Console
 
-`mdm-server` serves the admin console at `/`. It shows the fleet with live online state and per-device compliance, each device's declarations, inventory and action history, lets you build profiles from the restriction catalog with forms, or edit, upload and download them as YAML (the same format `mdmctl profile apply` reads), assign them to groups and devices with exclusions (changes push within seconds), build static and smart groups with a live preview of matching devices, define extension attributes and set their values per device, enroll new devices and read the audit log. It signs in with the admin token and keeps it only for the browser tab.
+`mdm-server` serves the admin console at `/`. It shows the fleet with live online state and per-device compliance, each device's declarations, inventory and action history, lets you build profiles from the restriction catalog with forms, or edit, upload and download them as YAML (the same format `mdmctl profile apply` reads), assign them to groups and devices with exclusions (changes push within seconds), build static and smart groups with a live preview of matching devices, define extension attributes and set their values per device, keep a script library, build policies with triggers, frequency, scope and payloads and read their run logs on the policy and device pages, enroll new devices and read the audit log. It signs in with the admin token and keeps it only for the browser tab.
 
 For console development: `cd web && npm ci && MDM_SERVER=https://localhost:8443 npm run dev` proxies the API to a running server.
 

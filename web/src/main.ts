@@ -10,6 +10,10 @@ import Groups from './views/Groups.vue'
 import GroupEditor from './views/GroupEditor.vue'
 import Attributes from './views/Attributes.vue'
 import AttributeEditor from './views/AttributeEditor.vue'
+import Scripts from './views/Scripts.vue'
+import ScriptEditor from './views/ScriptEditor.vue'
+import Policies from './views/Policies.vue'
+import PolicyEditor from './views/PolicyEditor.vue'
 import './style.css'
 
 const router = createRouter({
@@ -27,6 +31,12 @@ const router = createRouter({
     { path: '/attributes', component: Attributes },
     { path: '/attributes/new', component: AttributeEditor },
     { path: '/attributes/edit/:name', component: AttributeEditor, props: true },
+    { path: '/policies', component: Policies },
+    { path: '/policies/new', component: PolicyEditor },
+    { path: '/policies/edit/:name', component: PolicyEditor, props: true },
+    { path: '/scripts', component: Scripts },
+    { path: '/scripts/new', component: ScriptEditor },
+    { path: '/scripts/edit/:name', component: ScriptEditor, props: true },
     { path: '/audit', component: Audit },
   ],
 })

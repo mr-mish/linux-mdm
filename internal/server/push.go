@@ -24,6 +24,13 @@ func (s *Server) buildBundle(ctx context.Context, tenantID, deviceID string) (*p
 		return nil, "", err
 	}
 	decls, _ = resolveDomainConflicts(decls)
+	pols, err := s.policyDeclarations(ctx, deviceID)
+	if err != nil {
+		return nil, "", err
+	}
+	for _, d := range pols {
+		decls = append(decls, store.AssignedDeclaration{Declaration: d, Enforcement: store.EnforceRemediate})
+	}
 	b := protocol.Bundle{
 		Manifest: declaration.Manifest{TenantID: tenantID, DeviceID: deviceID, IssuedAt: time.Now().Unix(), Declarations: []declaration.Ref{}},
 		Items:    []protocol.BundleItem{},
@@ -107,6 +114,9 @@ func (s *Server) handleStatus(ctx context.Context, deviceID string, raw json.Raw
 		// Inventory or compliance changed: smart groups may move.
 		s.refreshGroups(ctx, deviceID)
 	}
+	if len(r.PolicyRuns) > 0 {
+		s.storePolicyRuns(ctx, deviceID, r.PolicyRuns)
+	}
 	if len(r.Declarations) > 0 {
 		st := make([]store.DeclarationStatus, 0, len(r.Declarations))
 		for _, d := range r.Declarations {
@@ -116,5 +126,5 @@ func (s *Server) handleStatus(ctx context.Context, deviceID string, raw json.Raw
 			s.log.Error("store declaration status", "device", deviceID, "err", err)
 		}
 	}
-	s.log.Debug("status report", "device", deviceID, "declarations", len(r.Declarations), "items", len(r.Items), "full", r.Full)
+	s.log.Debug("status report", "device", deviceID, "declarations", len(r.Declarations), "items", len(r.Items), "policy_runs", len(r.PolicyRuns), "full", r.Full)
 }

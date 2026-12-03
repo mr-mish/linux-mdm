@@ -8,8 +8,10 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/mr-mish/linux-mdm/internal/declaration"
@@ -17,6 +19,7 @@ import (
 	"github.com/mr-mish/linux-mdm/internal/protocol"
 	"github.com/mr-mish/linux-mdm/internal/signing"
 	"github.com/mr-mish/linux-mdm/internal/store"
+	"github.com/mr-mish/linux-mdm/internal/sys"
 )
 
 const (
@@ -40,6 +43,24 @@ type Engine struct {
 	// RunScript runs extension attribute scripts. Defaults to running
 	// them on the host.
 	RunScript ScriptRunner
+
+	// Host is what policy payloads act on. Defaults to the real host.
+	Host sys.Host
+	// Policy trigger sources. Each is optional; nil turns its trigger off.
+	// BootID returns the current boot's ID (startup trigger), Sessions the
+	// logged-in user sessions by ID (login trigger), NetState a summary of
+	// network addresses (network trigger) and ConsoleUser the user at the
+	// console ($3 for scripts).
+	BootID      func() string
+	Sessions    func() map[string]string
+	NetState    func() string
+	ConsoleUser func() string
+	// EnrolledAt is when the device enrolled, for the enrollment trigger.
+	// Defaults to the time of the enrollment file in Dir.
+	EnrolledAt time.Time
+
+	pol        policyState
+	rerunAttrs atomic.Bool
 
 	mu        sync.Mutex
 	bundle    *protocol.Bundle
@@ -82,6 +103,13 @@ func NewEngine(e *Engine) (*Engine, error) {
 	e.kick = make(chan struct{}, 1)
 	e.ready = make(chan struct{}, 1)
 	e.needFull = true
+	e.pol.kick = make(chan struct{}, 1)
+	e.pol.events = make(chan string, 16)
+	if e.EnrolledAt.IsZero() {
+		if st, err := os.Stat(filepath.Join(e.Dir, fileState)); err == nil {
+			e.EnrolledAt = st.ModTime()
+		}
+	}
 	if err := signing.ReadJSON(filepath.Join(e.Dir, fileSeen), &e.seen); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("read %s: %w", fileSeen, err)
 	}
@@ -156,6 +184,10 @@ func (e *Engine) Accept(raw json.RawMessage) error {
 	}
 	e.bundle = b
 	e.Kick()
+	select {
+	case e.pol.kick <- struct{}{}:
+	default:
+	}
 	return nil
 }
 
@@ -179,6 +211,21 @@ func (e *Engine) Connected() {
 // Ready signals that a status report is waiting.
 func (e *Engine) Ready() <-chan struct{} { return e.ready }
 
+// Requeue puts back the policy runs of a report that could not be sent.
+// Everything else in it is resent with the next full report.
+func (e *Engine) Requeue(r *protocol.StatusReport) {
+	if r == nil || len(r.PolicyRuns) == 0 {
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.pending == nil {
+		e.pending = &protocol.StatusReport{PolicyRuns: r.PolicyRuns}
+		return
+	}
+	e.pending.PolicyRuns = append(slices.Clone(r.PolicyRuns), e.pending.PolicyRuns...)
+}
+
 // TakeReport returns the pending report, if any.
 func (e *Engine) TakeReport() *protocol.StatusReport {
 	e.mu.Lock()
@@ -192,6 +239,7 @@ func (e *Engine) TakeReport() *protocol.StatusReport {
 func (e *Engine) Run(ctx context.Context) {
 	t := time.NewTicker(e.Interval)
 	defer t.Stop()
+	go e.runPolicyLoop(ctx)
 	e.Kick()
 	for {
 		select {
@@ -342,6 +390,7 @@ func mergeReports(old, nw *protocol.StatusReport) *protocol.StatusReport {
 		}
 		old.Items[k] = v
 	}
+	old.PolicyRuns = append(old.PolicyRuns, nw.PolicyRuns...)
 	return old
 }
 

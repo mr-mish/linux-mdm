@@ -1,0 +1,11 @@
+name: set-motd
+category: Branding
+notes: Writes the login message of the day.
+parameters: [Company name, Support contact]
+os: [ubuntu, debian, raspbian, fedora]
+script: |
+  #!/bin/sh
+  cat > /etc/motd <<MOTD
+  This device is managed by ${4:-IT}. Help: ${5:-your IT team}.
+  MOTD
+  echo "motd set for $2"

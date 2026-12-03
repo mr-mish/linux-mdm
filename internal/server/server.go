@@ -68,7 +68,10 @@ type Config struct {
 	// GroupRefresh is how often smart groups are re-evaluated without a
 	// trigger, for time-based criteria. Default 5 minutes.
 	GroupRefresh time.Duration
-	Logger       *slog.Logger
+	// CheckIn is how often devices run their recurring check-in
+	// policies. Default 15 minutes.
+	CheckIn time.Duration
+	Logger  *slog.Logger
 }
 
 // Server is the linux-mdm server.
@@ -101,6 +104,9 @@ func New(cfg Config) (*Server, error) {
 	}
 	if cfg.GroupRefresh == 0 {
 		cfg.GroupRefresh = 5 * time.Minute
+	}
+	if cfg.CheckIn == 0 {
+		cfg.CheckIn = 15 * time.Minute
 	}
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
@@ -204,6 +210,17 @@ func (s *Server) routes() {
 	m.HandleFunc("PUT /v1/admin/attributes/{name}", s.admin(s.handlePutAttribute))
 	m.HandleFunc("DELETE /v1/admin/attributes/{name}", s.admin(s.handleDeleteAttribute))
 	m.HandleFunc("PUT /v1/admin/devices/{id}/attributes/{name}", s.admin(s.handleSetAttributeValue))
+	m.HandleFunc("GET /v1/admin/devices/{id}/policy-runs", s.admin(s.handlePolicyRuns))
+	m.HandleFunc("GET /v1/admin/scripts", s.admin(s.handleListScripts))
+	m.HandleFunc("GET /v1/admin/scripts/{name}", s.admin(s.handleGetScript))
+	m.HandleFunc("PUT /v1/admin/scripts/{name}", s.admin(s.handlePutScript))
+	m.HandleFunc("DELETE /v1/admin/scripts/{name}", s.admin(s.handleDeleteScript))
+	m.HandleFunc("GET /v1/admin/policies", s.admin(s.handleListPolicies))
+	m.HandleFunc("GET /v1/admin/policies/{name}", s.admin(s.handleGetPolicy))
+	m.HandleFunc("PUT /v1/admin/policies/{name}", s.admin(s.handlePutPolicy))
+	m.HandleFunc("DELETE /v1/admin/policies/{name}", s.admin(s.handleDeletePolicy))
+	m.HandleFunc("POST /v1/admin/policies/{name}/flush", s.admin(s.handleFlushPolicy))
+	m.HandleFunc("GET /v1/admin/policies/{name}/runs", s.admin(s.handlePolicyRuns))
 	m.Handle("GET /", s.console())
 	s.mux = m
 }

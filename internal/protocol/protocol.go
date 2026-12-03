@@ -169,6 +169,8 @@ type StatusReport struct {
 	Full         bool                       `json:"full"`
 	Declarations []DeclarationStatus        `json:"declarations,omitempty"`
 	Items        map[string]json.RawMessage `json:"items,omitempty"`
+	// PolicyRuns are policy runs finished since the last report.
+	PolicyRuns []PolicyRun `json:"policy_runs,omitempty"`
 }
 
 // Remote action messages.
@@ -225,4 +227,112 @@ type AttributeScript struct {
 	DataType       string `json:"data_type"`
 	Script         string `json:"script"`
 	TimeoutSeconds int    `json:"timeout_seconds"`
+}
+
+// KindPolicy marks a management declaration that carries a policy: work
+// the agent runs on triggers, as often as its frequency allows.
+const KindPolicy = "policy"
+
+// Policy triggers.
+const (
+	TriggerCheckIn    = "check_in"   // the recurring check-in timer
+	TriggerStartup    = "startup"    // first run after the device boots
+	TriggerLogin      = "login"      // a user logs in
+	TriggerNetwork    = "network"    // network addresses changed
+	TriggerEnrollment = "enrollment" // the policy first reaches a newly enrolled device
+	TriggerCustom     = "custom"     // `mdm-agent policy --event NAME`
+)
+
+// Policy execution frequencies.
+const (
+	FrequencyOncePerComputer        = "once_per_computer"
+	FrequencyOncePerUserPerComputer = "once_per_user_per_computer"
+	FrequencyOncePerUser            = "once_per_user"
+	FrequencyDaily                  = "daily"
+	FrequencyWeekly                 = "weekly"
+	FrequencyMonthly                = "monthly"
+	FrequencyOngoing                = "ongoing"
+)
+
+// Script priorities within a policy.
+const (
+	PriorityBefore = "before"
+	PriorityAfter  = "after"
+)
+
+// PolicyDeclaration is the payload of a policy declaration. The server
+// resolves script references, so the agent gets everything it runs inside
+// the signed bundle.
+type PolicyDeclaration struct {
+	Kind        string   `json:"kind"`
+	Name        string   `json:"name"`
+	Triggers    []string `json:"triggers"`
+	CustomEvent string   `json:"custom_event,omitempty"`
+	Frequency   string   `json:"frequency"`
+	// CheckInSeconds is the recurring check-in interval.
+	CheckInSeconds int `json:"check_in_seconds"`
+	// ResetAt (Unix seconds) clears this device's run history for the
+	// policy: runs before it don't count towards the frequency.
+	ResetAt int64 `json:"reset_at,omitempty"`
+	// DoneUsers are the users this policy already ran for on any device
+	// (once_per_user).
+	DoneUsers []string `json:"done_users,omitempty"`
+
+	Packages    []PolicyPackages `json:"packages,omitempty"`
+	Scripts     []PolicyScript   `json:"scripts,omitempty"`
+	Files       *PolicyFiles     `json:"files,omitempty"`
+	Maintenance *PolicyMaint     `json:"maintenance,omitempty"`
+}
+
+// PolicyPackages installs or removes packages with apt or dnf.
+type PolicyPackages struct {
+	Action string   `json:"action"` // install or remove
+	Names  []string `json:"names"`
+	// ByFamily adds names per distro family ("debian", "fedora").
+	ByFamily map[string][]string `json:"by_family,omitempty"`
+}
+
+// PolicyScript is a script from the library with this policy's values.
+type PolicyScript struct {
+	Name     string `json:"name"`
+	Priority string `json:"priority"` // before or after
+	Body     string `json:"body"`
+	// Parameters are $4 to $11; empty strings keep their position.
+	Parameters     []string `json:"parameters,omitempty"`
+	TimeoutSeconds int      `json:"timeout_seconds"`
+	// OSIDs limits the script to these os.id values; empty means any.
+	OSIDs []string `json:"os_ids,omitempty"`
+}
+
+// PolicyFiles is Jamf's "Files and Processes" payload.
+type PolicyFiles struct {
+	// Command runs as root with /bin/sh -c.
+	Command       string   `json:"command,omitempty"`
+	DeleteFiles   []string `json:"delete_files,omitempty"`
+	KillProcesses []string `json:"kill_processes,omitempty"`
+}
+
+// PolicyMaint is the maintenance payload.
+type PolicyMaint struct {
+	// UpdateInventory reruns extension attributes and sends a full
+	// inventory report.
+	UpdateInventory bool `json:"update_inventory,omitempty"`
+}
+
+// Policy run outcomes.
+const (
+	RunSucceeded = "succeeded"
+	RunFailed    = "failed"
+)
+
+// PolicyRun is the agent's record of one policy run.
+type PolicyRun struct {
+	Policy     string `json:"policy"`
+	Version    uint64 `json:"version"`
+	Trigger    string `json:"trigger"`
+	User       string `json:"user,omitempty"`
+	Status     string `json:"status"`
+	Output     string `json:"output"`
+	StartedAt  int64  `json:"started_at"`
+	FinishedAt int64  `json:"finished_at"`
 }

@@ -12,9 +12,11 @@ make build                                   # needs Go 1.24+, for mdmctl
 bin/mdmctl keys init --out deploy/keys       # then copy deploy/keys/root somewhere offline
 sudo chown -R 65532:65532 deploy/keys/server # the server container runs as uid 65532
 
-export MDM_PUBLIC_HOST=192.168.1.50          # LAN IP, public IP (cloud VM) or a DNS name all devices resolve
-export MDM_ADMIN_TOKEN=$(openssl rand -hex 24)
-echo "$MDM_ADMIN_TOKEN"                      # keep it: it signs you in to the console
+# Settings live in deploy/.env (not in git), so upgrades reuse them.
+# MDM_PUBLIC_HOST: LAN IP, public IP (cloud VM) or a DNS name all devices resolve.
+printf 'MDM_PUBLIC_HOST=192.168.1.50\nMDM_ADMIN_TOKEN=%s\n' "$(openssl rand -hex 24)" > deploy/.env
+chmod 600 deploy/.env
+cat deploy/.env                              # keep the token: it signs you in to the console
 docker compose -f deploy/docker-compose.yml up -d --build
 ```
 
@@ -70,11 +72,28 @@ More devices are fine. Enrolling the same machine twice isn't, so use one enroll
 
 When the server gets a new agent version (for example 0.5.0, which adds the device restrictions), run the same install command on each device again. Any enrollment string from this server works, even a used one: the script checks the server, installs the newer package, keeps the enrollment and restarts the agent. Devices on an older agent report restrictions they don't know as `unsupported`.
 
+## Upgrading the server
+
+From the repository root on the server:
+
+```
+git pull
+docker compose -f deploy/docker-compose.yml up -d --build
+```
+
+Compose reads `MDM_PUBLIC_HOST` and `MDM_ADMIN_TOKEN` from `deploy/.env`. If you set them with `export` instead, set both again, to the same values as before. `MDM_PUBLIC_HOST` must be the address devices use: the server's certificate is made for it, so with a different one enrolled devices can no longer connect, and new enrollment strings point at the wrong address. The server log line `linux-mdm server listening ... public_url=` shows what it is using.
+
+Your data lives in the Docker volumes `deploy_pgdata` (database) and `deploy_serverdata` (device CA). Upgrading never touches them. Don't run `docker compose down -v`, `docker volume prune` or `docker system prune --volumes`: those delete them. Keep `deploy/keys` too, and never run `mdmctl keys init` again on a running fleet.
+
+The server refuses to start if the database is empty while the data directory has been used before, or the other way round. That usually means it was started on a new volume, and the log says so. Find the old volumes with `docker volume ls`, and don't use `MDM_ALLOW_EMPTY_STORE=1` unless you really want to start over.
+
 ## Troubleshooting
 
 | Symptom | Fix |
 |---|---|
 | Server container stops, log says `permission denied` on `/keys/...` | `sudo chown -R 65532:65532 deploy/keys/server`, then `up -d` again. On setups from before this fix, the data volume also needs it: `docker run --rm -v deploy_serverdata:/data busybox chown 65532:65532 /data`. |
+| All devices offline after a server upgrade, `public_url=https://localhost:8443` in the server log | `MDM_PUBLIC_HOST` wasn't set. Put it in `deploy/.env` (see "Upgrading the server") and run `up -d` again. |
+| Server stops with `database and data directory don't match` | It came up on a new, empty volume, usually because Compose ran under another project name. Your old data is in the old volumes: list them with `docker volume ls`. Since 0.7.0 the compose file always uses `deploy_pgdata` and `deploy_serverdata`. |
 | `docker: unknown shorthand flag: 'f'` | The Compose plugin is missing: `sudo apt install docker-compose-v2` (Ubuntu) or `docker-compose-plugin` (Docker's repository). |
 | `could not reach https://...` | The device can't reach the server. Check the IP, port 8443 and the server's firewall: `curl -k https://IP:8443/healthz` must print `ok`. |
 | `server CA fingerprint ... does not match` | The enrollment string is from another server, or something on the network is intercepting HTTPS. Don't continue. Make a new string from the right server. |

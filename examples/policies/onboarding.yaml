@@ -1,0 +1,18 @@
+# Runs once on each new device right after it enrolls: installs tools
+# (package names can differ per distro family) and sets the login message.
+name: onboarding
+category: Setup
+triggers: [enrollment, check_in]
+frequency: once_per_computer
+scope:
+  targets: [all]
+packages:
+  - action: install
+    names: [curl, htop]
+    by_family:
+      debian: [vim]
+      fedora: [vim-enhanced]
+scripts:
+  - name: set-motd
+    priority: after
+    parameters: {4: "Acme Corp", 5: "help@acme.example"}

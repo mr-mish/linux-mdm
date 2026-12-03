@@ -24,6 +24,8 @@ type Memory struct {
 	now      func() time.Time
 	x        *memState
 	commands map[string]*Command
+	pol      *memPolicies
+	install  string
 }
 
 // NewMemory returns an empty in-memory store.
@@ -34,6 +36,21 @@ func NewMemory() *Memory {
 		devices: map[string]*Device{},
 		now:     time.Now,
 	}
+}
+
+func (m *Memory) InstallID(context.Context) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.install, nil
+}
+
+func (m *Memory) SetInstallID(_ context.Context, id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.install == "" {
+		m.install = id
+	}
+	return nil
 }
 
 func (m *Memory) EnsureTenant(_ context.Context, id, name string) error {

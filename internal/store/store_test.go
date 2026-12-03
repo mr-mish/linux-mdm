@@ -92,6 +92,7 @@ func TestMemory(t *testing.T) {
 	testStore(t, NewMemory())
 	testProfiles(t, NewMemory())
 	testGroups(t, NewMemory())
+	testPolicies(t, NewMemory())
 	testCommands(t, NewMemory())
 }
 
@@ -115,7 +116,19 @@ func TestPostgres(t *testing.T) {
 	testStore(t, p)
 	testProfiles(t, p)
 	testGroups(t, p)
+	testPolicies(t, p)
 	testCommands(t, p)
+
+	// The install ID is set once and then kept.
+	p.Pool.Exec(ctx, `DELETE FROM server_meta`)
+	if id, err := p.InstallID(ctx); err != nil || id != "" {
+		t.Fatalf("install id on a new store: %q %v", id, err)
+	}
+	p.SetInstallID(ctx, "first")
+	p.SetInstallID(ctx, "second")
+	if id, err := p.InstallID(ctx); err != nil || id != "first" {
+		t.Fatalf("install id: %q %v", id, err)
+	}
 
 	// The audit log is append-only.
 	if _, err := p.Pool.Exec(ctx, `DELETE FROM audit_log`); err == nil {
