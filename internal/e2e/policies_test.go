@@ -110,8 +110,8 @@ func TestPoliciesScriptsAndRunLogs(t *testing.T) {
 		Triggers: []string{protocol.TriggerCheckIn}, Targets: []string{"kiosk-1"},
 		Retry:           &protocol.PolicyRetry{Attempts: 3},
 		UserInteraction: &protocol.PolicyUserInteraction{Message: "  Restarting soon. ", DeferHours: 4},
-		Limits:     &protocol.PolicyLimits{Days: []string{"Monday", "fri", "mon"}, Start: "9:00", Networks: []string{"10.1.2.3/16"}},
-		PolicySpec: store.PolicySpec{Scripts: []store.PolicyScriptRef{{Name: "hello", Priority: protocol.PriorityReboot}}},
+		Limits:          &protocol.PolicyLimits{Days: []string{"Monday", "fri", "mon"}, Start: "9:00", Networks: []string{"10.1.2.3/16"}},
+		PolicySpec:      store.PolicySpec{Scripts: []store.PolicyScriptRef{{Name: "hello", Priority: protocol.PriorityReboot}}},
 	}
 	if code := e.admin(t, "PUT", "/v1/admin/policies/limited", limited, &pv0); code != http.StatusOK {
 		t.Fatalf("put limited policy: %d", code)

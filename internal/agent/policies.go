@@ -779,6 +779,10 @@ func (e *Engine) runPolicyLoop(ctx context.Context) {
 					}
 				}
 				sessions = now
+				if len(users) > 0 {
+					// Settings that wait for a login (user.settings) apply now.
+					e.Kick()
+				}
 				sort.Strings(users)
 				for _, u := range slices.Compact(users) {
 					e.FirePolicies(ctx, protocol.TriggerLogin, "", u)
