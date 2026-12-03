@@ -47,6 +47,8 @@ type shared struct {
 	ca     *pki.CA
 	root   ed25519.PrivateKey
 	signer *signing.Signer
+	// downloads is the agent package directory, if any.
+	downloads string
 }
 
 func newShared(t *testing.T) *shared {
@@ -88,16 +90,17 @@ func (sh *shared) node(t *testing.T, notifier server.Notifier) *env {
 	}
 	url := "https://" + ln.Addr().String()
 	srv, err := server.New(server.Config{
-		PublicURL:  url,
-		AdminToken: adminToken,
-		Store:      sh.st,
-		CA:         sh.ca,
-		Signer:     sh.signer,
-		RootPublic: sh.root.Public().(ed25519.PublicKey),
-		TenantID:   sh.tenant,
-		Heartbeat:  200 * time.Millisecond,
-		Notifier:   notifier,
-		Logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
+		PublicURL:    url,
+		AdminToken:   adminToken,
+		Store:        sh.st,
+		CA:           sh.ca,
+		Signer:       sh.signer,
+		RootPublic:   sh.root.Public().(ed25519.PublicKey),
+		TenantID:     sh.tenant,
+		Heartbeat:    200 * time.Millisecond,
+		Notifier:     notifier,
+		DownloadsDir: sh.downloads,
+		Logger:       slog.New(slog.NewTextHandler(io.Discard, nil)),
 		// test.* domains belong to the test plugin; the rest use the catalog.
 		ValidateSettings: func(domain string, settings json.RawMessage) error {
 			if strings.HasPrefix(domain, "test.") {

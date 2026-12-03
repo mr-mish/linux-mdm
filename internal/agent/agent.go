@@ -40,6 +40,8 @@ type Agent struct {
 	Lock func(context.Context) error
 	// Control serves the local control socket (`mdm-agent policy`).
 	Control bool
+	// Updater installs agent packages (remote "update_agent" action).
+	Updater *Updater
 
 	idMu sync.RWMutex // guards ID.TLSCert, replaced by re-enrollment
 }
@@ -186,10 +188,25 @@ func (a *Agent) session(ctx context.Context) (bool, error) {
 	if a.Engine != nil {
 		ready = a.Engine.Ready()
 	}
+	// Report an agent update that finished (or failed) since last time,
+	// and keep checking while one runs.
+	if err := a.checkUpdate(ctx, ws); err != nil {
+		return true, err
+	}
+	poll := 15 * time.Second
+	if a.Updater != nil && a.Updater.Poll > 0 {
+		poll = a.Updater.Poll
+	}
+	updateTick := time.NewTicker(poll)
+	defer updateTick.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return true, ctx.Err()
+		case <-updateTick.C:
+			if err := a.checkUpdate(ctx, ws); err != nil {
+				return true, err
+			}
 		case <-ready:
 			if rep := a.Engine.TakeReport(); rep != nil {
 				env, _ := protocol.NewEnvelope(protocol.TypeStatus, rep)

@@ -1,16 +1,50 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { api, type Device } from '../api'
+import { api, type Device, type Versions } from '../api'
 import { usePoll } from '../poll'
 import { ago, states } from '../format'
 import StateBadge from '../components/StateBadge.vue'
 
 const router = useRouter()
 const devices = ref<Device[]>([])
+const versions = ref<Versions | null>(null)
 const { error, loading } = usePoll(async () => {
-  devices.value = await api.devices()
+  const [d, v] = await Promise.all([api.devices(), api.versions()])
+  devices.value = d
+  versions.value = v
 })
+
+// Agent updates: devices on an older agent than the server ships.
+const outdated = computed(() => active.value.filter((d) => d.agent_outdated && !d.agent_manual_update))
+const manual = computed(() => active.value.filter((d) => d.agent_manual_update))
+const updateBusy = ref(false)
+const updateNotice = ref('')
+const updateError = ref('')
+async function updateAll() {
+  updateBusy.value = true
+  updateError.value = ''
+  try {
+    const r = await api.updateAgents()
+    updateNotice.value = r.queued
+      ? `Updating ${r.queued} agent${r.queued === 1 ? '' : 's'} to ${r.version}. Offline devices update when they connect.`
+      : 'Every outdated agent already has an update on its way.'
+  } catch (e) {
+    updateError.value = (e as Error).message
+  } finally {
+    updateBusy.value = false
+  }
+}
+async function toggleAuto() {
+  if (!versions.value) return
+  updateError.value = ''
+  try {
+    const r = await api.setAutoUpdate(!versions.value.auto_update)
+    versions.value.auto_update = r.auto_update
+  } catch (e) {
+    updateError.value = (e as Error).message
+  }
+}
 
 const active = computed(() => devices.value.filter((d) => !d.revoked_at))
 const inactive = computed(() => devices.value.filter((d) => d.revoked_at))
@@ -88,6 +122,35 @@ function closeEnroll() {
     <div class="tile"><div class="label">Need attention</div><div class="value" :style="attention ? 'color: var(--warn)' : ''">{{ attention }}</div></div>
   </div>
 
+  <div v-if="versions && active.length" class="card updates">
+    <div>
+      <h2 style="margin: 0 0 4px">Versions</h2>
+      <div class="muted">
+        Server <span class="mono">{{ versions.server_version }}</span> ·
+        agent <span class="mono">{{ versions.agent.version || 'none' }}</span>
+        <template v-if="versions.agent.version">
+          ·
+          <span v-if="outdated.length + manual.length" style="color: var(--warn)">{{ outdated.length + manual.length }} of {{ active.length }} devices on an older agent</span>
+          <span v-else style="color: var(--ok)">every agent is up to date</span>
+        </template>
+      </div>
+      <div v-if="manual.length" class="muted" style="margin-top: 4px; font-size: 13px">
+        {{ manual.map((d) => d.hostname).join(', ') }} {{ manual.length === 1 ? 'runs an agent' : 'run agents' }} from before self-update: run the install command on {{ manual.length === 1 ? 'it' : 'them' }} once more (any enrollment string works). After that, agents update from here.
+      </div>
+      <div v-if="updateNotice" class="notice" style="margin: 8px 0 0">{{ updateNotice }}</div>
+      <div v-if="updateError" class="error" style="margin: 8px 0 0">{{ updateError }}</div>
+    </div>
+    <div class="actions">
+      <label class="auto" title="Agents update themselves to the server's version when they connect. A failed update is not retried automatically.">
+        <input type="checkbox" :checked="versions.auto_update" @change="toggleAuto" />
+        Update agents automatically
+      </label>
+      <button v-if="outdated.length" class="primary" :disabled="updateBusy" @click="updateAll">
+        Update {{ outdated.length }} agent{{ outdated.length === 1 ? '' : 's' }} now
+      </button>
+    </div>
+  </div>
+
   <div class="card table-wrap" style="padding: 4px 6px">
     <table>
       <thead>
@@ -107,7 +170,11 @@ function closeEnroll() {
               <span v-if="!Object.keys(d.compliance ?? {}).length" class="muted">none assigned</span>
             </div>
           </td>
-          <td class="mono">{{ d.agent_version }}</td>
+          <td class="mono">
+            {{ d.agent_version }}
+            <span v-if="d.agent_manual_update" class="badge warn" title="Too old to update itself: rerun the install command on the device">reinstall</span>
+            <span v-else-if="d.agent_outdated" class="badge warn" :title="`The server has agent ${versions?.agent.version}`">update</span>
+          </td>
           <td>{{ d.online ? 'now' : ago(d.last_seen_at) }}</td>
         </tr>
         <tr v-if="!loading && !active.length"><td colspan="7" class="empty">No devices yet. Use “Enroll a device” to add the first one.</td></tr>
@@ -151,3 +218,9 @@ function closeEnroll() {
     </div>
   </div>
 </template>
+
+<style scoped>
+.updates { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; }
+.updates .actions { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.auto { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; white-space: nowrap; }
+</style>

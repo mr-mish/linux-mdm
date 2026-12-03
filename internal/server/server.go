@@ -27,6 +27,7 @@ import (
 	"github.com/mr-mish/linux-mdm/internal/protocol"
 	"github.com/mr-mish/linux-mdm/internal/signing"
 	"github.com/mr-mish/linux-mdm/internal/store"
+	"github.com/mr-mish/linux-mdm/internal/version"
 )
 
 // Config configures a Server.
@@ -76,11 +77,13 @@ type Config struct {
 
 // Server is the linux-mdm server.
 type Server struct {
-	cfg    Config
-	log    *slog.Logger
-	hub    *hub
-	mux    *http.ServeMux
-	tlsCfg *tls.Config
+	cfg Config
+	log *slog.Logger
+	hub *hub
+	// releases caches the agent packages offered for self-update.
+	releases releaseCache
+	mux      *http.ServeMux
+	tlsCfg   *tls.Config
 	// groupMu serialises smart group re-evaluation.
 	groupMu sync.Mutex
 }
@@ -189,6 +192,9 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /v1/admin/devices/{id}/status", s.admin(s.handleDeviceStatus))
 	m.HandleFunc("POST /v1/admin/devices/{id}/actions", s.admin(s.handleCreateAction))
 	m.HandleFunc("GET /v1/admin/devices/{id}/commands", s.admin(s.handleListCommands))
+	m.HandleFunc("GET /v1/admin/versions", s.admin(s.handleVersions))
+	m.HandleFunc("PUT /v1/admin/settings/agent-updates", s.admin(s.handlePutUpdateSettings))
+	m.HandleFunc("POST /v1/admin/agent-updates", s.admin(s.handleUpdateAgents))
 	m.HandleFunc("GET /v1/admin/catalog", s.admin(s.handleCatalog))
 	m.HandleFunc("POST /v1/admin/profiles/yaml/parse", s.admin(s.handleParseYAML))
 	m.HandleFunc("POST /v1/admin/profiles/yaml/render", s.admin(s.handleRenderYAML))
@@ -403,6 +409,16 @@ type DeviceView struct {
 	// Compliance counts declarations by state (applied, drifted, failed,
 	// unsupported, pending). Only set in the device list.
 	Compliance map[string]int `json:"compliance,omitempty"`
+	// AgentOutdated is set when the server has a newer agent version.
+	AgentOutdated bool `json:"agent_outdated"`
+	// AgentManualUpdate is set for an outdated agent too old to update
+	// itself; rerunning install.sh on the device updates it.
+	AgentManualUpdate bool `json:"agent_manual_update,omitempty"`
+}
+
+func (s *Server) deviceView(d *store.Device, agentVer string) DeviceView {
+	out := version.Outdated(d.AgentVersion, agentVer)
+	return DeviceView{Device: *d, Online: s.hub.online(d.ID), AgentOutdated: out, AgentManualUpdate: out && !canSelfUpdate(d.AgentVersion)}
 }
 
 func (s *Server) handleListDevices(w http.ResponseWriter, r *http.Request) {
@@ -412,8 +428,10 @@ func (s *Server) handleListDevices(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := make([]DeviceView, 0, len(devs))
+	agentVer := s.agentRelease().Version
 	for _, d := range devs {
-		v := DeviceView{Device: d, Online: s.hub.online(d.ID), Compliance: map[string]int{}}
+		v := s.deviceView(&d, agentVer)
+		v.Compliance = map[string]int{}
 		if decls, err := s.declarationViews(r.Context(), &d); err == nil {
 			for _, dv := range decls {
 				v.Compliance[dv.State]++
@@ -430,7 +448,7 @@ func (s *Server) handleGetDevice(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "not_found", "device not found")
 		return
 	}
-	writeJSON(w, http.StatusOK, DeviceView{Device: *d, Online: s.hub.online(d.ID)})
+	writeJSON(w, http.StatusOK, s.deviceView(d, s.agentRelease().Version))
 }
 
 func (s *Server) handleRevokeDevice(w http.ResponseWriter, r *http.Request) {

@@ -70,16 +70,18 @@ More devices are fine. Enrolling the same machine twice isn't, so use one enroll
 
 ## Upgrading agents
 
-When the server gets a new agent version (for example 0.5.0, which adds the device restrictions), run the same install command on each device again. Any enrollment string from this server works, even a used one: the script checks the server, installs the newer package, keeps the enrollment and restarts the agent. Devices on an older agent report restrictions they don't know as `unsupported`.
+From 0.9.0 on, agents update themselves when the server has a newer version (see [UPGRADE.md](UPGRADE.md)). Agents older than that, marked `reinstall` in the console, need the install command run on them once more: any enrollment string from this server works, even a used one. The script checks the server, installs the newer package, keeps the enrollment and restarts the agent.
 
 ## Upgrading the server
 
 From the repository root on the server:
 
 ```
-git pull
-docker compose -f deploy/docker-compose.yml up -d --build
+git pull                      # once, to get the script
+scripts/upgrade-server.sh
 ```
+
+It checks the settings, backs up the database and the device CA, rebuilds, restarts, and goes back to the previous version if the new one doesn't come up. [UPGRADE.md](UPGRADE.md) has the details and how to restore a backup.
 
 Compose reads `MDM_PUBLIC_HOST` and `MDM_ADMIN_TOKEN` from `deploy/.env`. If you set them with `export` instead, set both again, to the same values as before. `MDM_PUBLIC_HOST` must be the address devices use: the server's certificate is made for it, so with a different one enrolled devices can no longer connect, and new enrollment strings point at the wrong address. The server log line `linux-mdm server listening ... public_url=` shows what it is using.
 

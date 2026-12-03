@@ -11,11 +11,12 @@ import (
 	"github.com/mr-mish/linux-mdm/internal/pki"
 	"github.com/mr-mish/linux-mdm/internal/protocol"
 	"github.com/mr-mish/linux-mdm/internal/store"
+	"github.com/mr-mish/linux-mdm/internal/version"
 )
 
 // ActionRequest is the body of POST /v1/admin/devices/{id}/actions.
 type ActionRequest struct {
-	Action string `json:"action"` // lock, reenroll, retire
+	Action string `json:"action"` // lock, reenroll, retire, update_agent
 }
 
 func (s *Server) handleCreateAction(w http.ResponseWriter, r *http.Request) {
@@ -31,21 +32,46 @@ func (s *Server) handleCreateAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch req.Action {
-	case store.ActionLock, store.ActionReenroll, store.ActionRetire:
+	case store.ActionLock, store.ActionReenroll, store.ActionRetire, store.ActionUpdateAgent:
 	default:
-		writeErr(w, http.StatusBadRequest, "bad_request", "action must be lock, reenroll or retire")
+		writeErr(w, http.StatusBadRequest, "bad_request", "action must be lock, reenroll, retire or update_agent")
 		return
 	}
 	if d.RevokedAt != nil {
 		writeErr(w, http.StatusConflict, "revoked", "device is revoked or retired")
 		return
 	}
-	c := &store.Command{ID: "cmd_" + randomHex(10), TenantID: d.TenantID, DeviceID: d.ID, Action: req.Action}
-	if err := s.cfg.Store.CreateCommand(ctx, c); err != nil {
-		writeErr(w, http.StatusInternalServerError, "internal", "could not queue action")
-		return
+	var c *store.Command
+	if req.Action == store.ActionUpdateAgent {
+		rel := s.agentRelease()
+		if rel.Version == "" {
+			writeErr(w, http.StatusConflict, "no_packages", "this server has no agent packages to update to")
+			return
+		}
+		if !version.Outdated(d.AgentVersion, rel.Version) {
+			writeErr(w, http.StatusConflict, "up_to_date", "the agent already runs "+d.AgentVersion+", the newest version this server has")
+			return
+		}
+		if !canSelfUpdate(d.AgentVersion) {
+			writeErr(w, http.StatusConflict, "manual_update", "agent "+d.AgentVersion+" can't update itself (that needs "+firstSelfUpdate+" or later). Run the install command on the device once more; later versions update from here")
+			return
+		}
+		if c, err = s.queueAgentUpdate(ctx, d, rel, "admin", false); err != nil {
+			writeErr(w, http.StatusInternalServerError, "internal", "could not queue action")
+			return
+		}
+		if c == nil {
+			writeErr(w, http.StatusConflict, "in_progress", "an update to "+rel.Version+" is already on its way to this device")
+			return
+		}
+	} else {
+		c = &store.Command{ID: "cmd_" + randomHex(10), TenantID: d.TenantID, DeviceID: d.ID, Action: req.Action}
+		if err := s.cfg.Store.CreateCommand(ctx, c); err != nil {
+			writeErr(w, http.StatusInternalServerError, "internal", "could not queue action")
+			return
+		}
+		s.audit(ctx, "admin", "device.action."+req.Action, d.ID, map[string]string{"command": c.ID})
 	}
-	s.audit(ctx, "admin", "device.action."+req.Action, d.ID, map[string]string{"command": c.ID})
 	if conn := s.hub.get(d.ID); conn != nil {
 		s.sendCommand(context.Background(), conn, c)
 		c, _ = s.cfg.Store.GetCommand(ctx, c.ID)
@@ -72,7 +98,12 @@ func (s *Server) handleListCommands(w http.ResponseWriter, r *http.Request) {
 
 // sendCommand signs and writes one command, then marks it sent.
 func (s *Server) sendCommand(ctx context.Context, conn *deviceConn, c *store.Command) {
-	payload, _ := json.Marshal(protocol.Command{ID: c.ID, TenantID: c.TenantID, DeviceID: c.DeviceID, Action: c.Action, IssuedAt: time.Now().Unix()})
+	pc := protocol.Command{ID: c.ID, TenantID: c.TenantID, DeviceID: c.DeviceID, Action: c.Action, IssuedAt: time.Now().Unix()}
+	if c.Action == store.ActionUpdateAgent && !s.updatePayload(c, &pc) {
+		_ = s.cfg.Store.UpdateCommand(ctx, c.ID, store.CmdCancelled, "the server no longer has agent "+c.Version)
+		return
+	}
+	payload, _ := json.Marshal(pc)
 	env, err := protocol.NewEnvelope(protocol.TypeCommand, s.cfg.Signer.Sign(payload))
 	if err != nil {
 		return
@@ -102,6 +133,9 @@ func (s *Server) deliverCommands(ctx context.Context, conn *deviceConn) {
 		return
 	}
 	for i := range cs {
+		if s.expireUpdate(ctx, &cs[i]) {
+			continue
+		}
 		s.sendCommand(ctx, conn, &cs[i])
 	}
 }

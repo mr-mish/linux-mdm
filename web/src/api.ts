@@ -19,6 +19,10 @@ export interface Device {
   retired_at?: string | null
   online: boolean
   compliance?: Partial<Record<DeclState, number>>
+  // The server has a newer agent version for this device.
+  agent_outdated?: boolean
+  // Outdated, but too old to update itself: rerun install.sh once.
+  agent_manual_update?: boolean
 }
 
 export interface DeclarationView {
@@ -50,11 +54,32 @@ export interface DeviceStatus {
 export interface Command {
   id: string
   device_id: string
-  action: 'lock' | 'reenroll' | 'retire'
+  action: 'lock' | 'reenroll' | 'retire' | 'update_agent'
+  // The agent version an update_agent command installs.
+  version?: string
   state: 'pending' | 'sent' | 'succeeded' | 'failed' | 'cancelled'
   detail?: string
   created_at: string
   updated_at: string
+}
+
+export interface AgentPackage {
+  name: string
+  format: 'deb' | 'rpm'
+  arch: string
+  sha256: string
+  size: number
+}
+
+export interface Versions {
+  server_version: string
+  agent: { version: string; packages: AgentPackage[] }
+  auto_update: boolean
+  // Active devices by agent version.
+  devices: Record<string, number>
+  outdated: number
+  // Outdated agents too old to update themselves.
+  manual: number
 }
 
 export interface Declaration {
@@ -368,6 +393,9 @@ export const api = {
   commands: (id: string) => call<Command[]>('GET', `/v1/admin/devices/${encodeURIComponent(id)}/commands`),
   action: (id: string, action: Command['action']) =>
     call<Command>('POST', `/v1/admin/devices/${encodeURIComponent(id)}/actions`, { action }),
+  versions: () => call<Versions>('GET', '/v1/admin/versions'),
+  setAutoUpdate: (on: boolean) => call<{ auto_update: boolean }>('PUT', '/v1/admin/settings/agent-updates', { auto_update: on }),
+  updateAgents: () => call<{ queued: number; version: string }>('POST', '/v1/admin/agent-updates'),
   revoke: (id: string) => call<void>('POST', `/v1/admin/devices/${encodeURIComponent(id)}/revoke`),
   enrollmentToken: (label: string) =>
     call<{ enrollment: string; expires_at: string }>('POST', '/v1/admin/enrollment-tokens', { label }),

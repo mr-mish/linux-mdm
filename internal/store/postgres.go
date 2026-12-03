@@ -95,6 +95,21 @@ func (p *Postgres) SetInstallID(ctx context.Context, id string) error {
 	return err
 }
 
+// Settings share server_meta with install_id under a "setting." prefix.
+func (p *Postgres) Setting(ctx context.Context, key string) (string, error) {
+	var v string
+	err := p.Pool.QueryRow(ctx, `SELECT value FROM server_meta WHERE key = $1`, "setting."+key).Scan(&v)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return v, err
+}
+
+func (p *Postgres) PutSetting(ctx context.Context, key, value string) error {
+	_, err := p.Pool.Exec(ctx, `INSERT INTO server_meta (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, "setting."+key, value)
+	return err
+}
+
 func (p *Postgres) EnsureTenant(ctx context.Context, id, name string) error {
 	_, err := p.Pool.Exec(ctx, `INSERT INTO tenants (id, name) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING`, id, name)
 	return err

@@ -62,6 +62,10 @@ type Store interface {
 	InstallID(ctx context.Context) (string, error)
 	// SetInstallID records the installation ID if none is recorded yet.
 	SetInstallID(ctx context.Context, id string) error
+	// Setting returns a server setting, or "" if it was never set.
+	Setting(ctx context.Context, key string) (string, error)
+	// PutSetting stores a server setting.
+	PutSetting(ctx context.Context, key, value string) error
 
 	CreateEnrollmentToken(ctx context.Context, tenantID string, tokenHash []byte, label string, expiresAt time.Time) error
 	// EnrollDevice atomically consumes the token and creates the device.
