@@ -118,8 +118,12 @@ say "Restarting the server"
 $compose up -d
 
 healthy() {
-	for _ in $(seq 60); do
+	for i in $(seq 60); do
 		curl -fsk "https://localhost:8443/healthz" >/dev/null 2>&1 && return 0
+		# A server that keeps crashing won't get better; don't wait 2 minutes.
+		if [ "$i" -ge 10 ] && [ "$($compose ps -a --format '{{.State}}' server 2>/dev/null)" = restarting ]; then
+			return 1
+		fi
 		sleep 2
 	done
 	return 1
@@ -142,6 +146,10 @@ say "Upgraded $from -> $to"
 echo "Backup: $backup"
 case $versions in
 *'"auto_update":true'*) echo "Agents update themselves to $to when they reconnect (automatic agent updates are on)." ;;
-*'"auto_update":false'*) echo "Automatic agent updates are off. Update agents from the console (Fleet > Update agents) or: bin/mdmctl agents update --all" ;;
+*'"auto_update":false'*) echo "Automatic agent updates are off. Update agents from the console (Devices > Update agents now) or: mdmctl agents update --all" ;;
 esac
+manual=$(printf '%s' "$versions" | sed -n 's/.*"manual":\([0-9]*\).*/\1/p')
+if [ "${manual:-0}" -gt 0 ]; then
+	echo "$manual device(s) run an agent from before 0.8.0, which can't update itself: run the install command on them once more (docs/UPGRADE.md)."
+fi
 echo "If something is wrong: scripts/restore-server.sh $backup"
