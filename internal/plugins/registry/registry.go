@@ -14,6 +14,7 @@ import (
 	"github.com/mr-mish/linux-mdm/internal/plugin"
 	"github.com/mr-mish/linux-mdm/internal/plugins/banner"
 	"github.com/mr-mish/linux-mdm/internal/plugins/compliance"
+	"github.com/mr-mish/linux-mdm/internal/plugins/custom"
 	"github.com/mr-mish/linux-mdm/internal/plugins/firewall"
 	"github.com/mr-mish/linux-mdm/internal/plugins/kernel"
 	"github.com/mr-mish/linux-mdm/internal/plugins/lockdown"
@@ -56,6 +57,7 @@ var Entries = []Entry{
 	{updates.Schema, updates.Validate, simple(updates.New)},
 	{compliance.EncryptionSchema, compliance.ValidateEncryption, simple(compliance.NewEncryption)},
 	{compliance.MACSchema, compliance.ValidateMAC, simple(compliance.NewMAC)},
+	{custom.Schema, custom.Validate, simple(custom.New)},
 }
 
 // Catalog returns the schemas, ordered by category and then as listed.

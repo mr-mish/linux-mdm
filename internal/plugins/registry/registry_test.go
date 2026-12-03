@@ -38,6 +38,12 @@ func sample(f catalog.Field) any {
 			m[sub.Key] = sample(sub)
 		}
 		return m
+	case catalog.Rows:
+		m := map[string]any{}
+		for _, sub := range f.Fields {
+			m[sub.Key] = sample(sub)
+		}
+		return []any{m}
 	}
 	return nil
 }

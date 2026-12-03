@@ -1,5 +1,6 @@
-# Runs the cleanup script once a day at the recurring check-in, on every
-# device except kiosks, then refreshes inventory.
+# Runs the cleanup script once a day at the recurring check-in, overnight,
+# on every device except kiosks, then refreshes inventory. A failed run is
+# tried twice more at the next check-ins.
 #   mdmctl policy apply -f examples/policies/nightly-cleanup.yaml
 name: nightly-cleanup
 category: Maintenance
@@ -14,3 +15,9 @@ scripts:
     parameters: {4: "7"}
 maintenance:
   update_inventory: true
+retry:
+  attempts: 2
+  on: check_in
+limits:
+  start: "22:00"   # device time; an end before the start spans midnight
+  end: "06:00"

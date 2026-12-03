@@ -30,6 +30,14 @@ export function fieldProblem(f: CatalogField, v: unknown): string {
     if (f.min !== undefined && v < f.min) return `At least ${f.min}`
     if (f.max !== undefined && v > f.max) return `At most ${f.max}`
   }
+  if (f.type === 'rows' && Array.isArray(v)) {
+    for (const [i, row] of v.entries()) {
+      for (const sub of f.fields ?? []) {
+        const p = fieldProblem(sub, (row as Record<string, unknown>)?.[sub.key])
+        if (p) return `Entry ${i + 1}, ${sub.label}: ${p}`
+      }
+    }
+  }
   if ((f.type === 'string' || f.type === 'list') && f.pattern) {
     const re = new RegExp(`^(?:${f.pattern})$`)
     const items = Array.isArray(v) ? v : [v]

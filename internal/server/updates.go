@@ -26,7 +26,7 @@ const settingAutoUpdate = "agent_auto_update"
 
 // firstSelfUpdate is the first agent version that can update itself.
 // Older agents (and "dev" builds) are updated by rerunning install.sh.
-const firstSelfUpdate = "0.8.0"
+const firstSelfUpdate = "0.9.0"
 
 // canSelfUpdate reports whether an agent version understands update_agent.
 func canSelfUpdate(v string) bool {

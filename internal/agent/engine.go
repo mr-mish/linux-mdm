@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -25,6 +26,9 @@ import (
 const (
 	fileBundle = "bundle.json"
 	fileSeen   = "seen-versions.json"
+	// fileManaged lists the domains whose settings this agent applied, so
+	// it can take them off again when their profile leaves the device.
+	fileManaged = "managed-domains.json"
 )
 
 // Engine holds the device's signed desired state, reconciles it with the
@@ -55,6 +59,9 @@ type Engine struct {
 	Sessions    func() map[string]string
 	NetState    func() string
 	ConsoleUser func() string
+	// Network reports addresses and whether a wired connection is up, for
+	// policy network limits.
+	Network func() NetInfo
 	// EnrolledAt is when the device enrolled, for the enrollment trigger.
 	// Defaults to the time of the enrollment file in Dir.
 	EnrolledAt time.Time
@@ -72,6 +79,7 @@ type Engine struct {
 	lastFull  time.Time
 	pending   *protocol.StatusReport
 	attrs     map[string]attrResult // extension attributes, by name
+	managed   map[string]bool       // domains applied under remediate
 
 	kick  chan struct{}
 	ready chan struct{}
@@ -109,6 +117,10 @@ func NewEngine(e *Engine) (*Engine, error) {
 		if st, err := os.Stat(filepath.Join(e.Dir, fileState)); err == nil {
 			e.EnrolledAt = st.ModTime()
 		}
+	}
+	e.managed = map[string]bool{}
+	if err := signing.ReadJSON(filepath.Join(e.Dir, fileManaged), &e.managed); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("read %s: %w", fileManaged, err)
 	}
 	if err := signing.ReadJSON(filepath.Join(e.Dir, fileSeen), &e.seen); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("read %s: %w", fileSeen, err)
@@ -281,6 +293,7 @@ func (e *Engine) Reconcile(ctx context.Context) {
 			}
 			statuses = append(statuses, st)
 		}
+		e.removeUnassigned(ctx, b)
 	}
 
 	items := map[string]json.RawMessage{}
@@ -362,6 +375,47 @@ func (e *Engine) reconcileOne(ctx context.Context, it protocol.BundleItem) plugi
 		}
 	}
 	return r
+}
+
+// removeUnassigned takes off the settings of every domain this agent
+// applied that the bundle no longer has, as Jamf does when a profile
+// leaves a computer's scope. Plugins without a Remover leave the host as
+// it is (their catalog entry says so). A failed removal is tried again at
+// the next reconcile.
+func (e *Engine) removeUnassigned(ctx context.Context, b *protocol.Bundle) {
+	want := map[string]bool{}
+	for _, it := range b.Items {
+		if it.Type != declaration.TypeConfiguration {
+			continue
+		}
+		if cfg, err := plugin.ParseConfig(it.Payload); err == nil {
+			want[cfg.Domain] = true
+			if it.Enforcement == store.EnforceRemediate && e.Plugins[cfg.Domain] != nil && !e.managed[cfg.Domain] {
+				e.managed[cfg.Domain] = true
+				e.saveManaged()
+			}
+		}
+	}
+	for _, d := range slices.Sorted(maps.Keys(e.managed)) {
+		if want[d] {
+			continue
+		}
+		if r, ok := e.Plugins[d].(plugin.Remover); ok {
+			if res := r.Remove(ctx); res.State != plugin.OK {
+				e.Log.Error("could not remove settings of an unassigned profile; retrying later", "domain", d, "reason", res.Reason)
+				continue
+			}
+			e.Log.Info("removed settings: no profile assigns this domain any more", "domain", d)
+		}
+		delete(e.managed, d)
+		e.saveManaged()
+	}
+}
+
+func (e *Engine) saveManaged() {
+	if err := signing.WriteJSON(filepath.Join(e.Dir, fileManaged), e.managed, 0o600); err != nil {
+		e.Log.Error("save managed domains", "err", err)
+	}
 }
 
 func sameStatuses(a, b []protocol.DeclarationStatus) bool {

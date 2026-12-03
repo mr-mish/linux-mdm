@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -41,14 +42,31 @@ const (
 type policyLedger struct {
 	BootID   string                  `json:"boot_id,omitempty"`
 	Policies map[string]*ledgerEntry `json:"policies"`
+	Reboot   []rebootScript          `json:"reboot,omitempty"`
 }
 
 type ledgerEntry struct {
 	// ResetAt is the server flush this entry reflects.
-	ResetAt     int64                `json:"reset_at,omitempty"`
-	LastSuccess time.Time            `json:"last_success,omitzero"`
-	Users       map[string]time.Time `json:"users,omitempty"`
-	Enrollment  bool                 `json:"enrollment,omitempty"`
+	ResetAt     int64     `json:"reset_at,omitempty"`
+	LastSuccess time.Time `json:"last_success,omitzero"`
+	// Failures counts failed runs since the last success. Once the
+	// policy's retries are used up, LastFailure counts as a run for the
+	// frequency.
+	Failures    int       `json:"failures,omitempty"`
+	LastFailure time.Time `json:"last_failure,omitzero"`
+	// Users are the users the policy ran for (once per user frequencies).
+	Users      map[string]time.Time `json:"users,omitempty"`
+	Enrollment bool                 `json:"enrollment,omitempty"`
+}
+
+// rebootScript is a script with the "reboot" priority, waiting for the
+// next startup.
+type rebootScript struct {
+	Policy  string                `json:"policy"`
+	Version uint64                `json:"version"`
+	User    string                `json:"user,omitempty"`
+	BootID  string                `json:"boot_id"`
+	Script  protocol.PolicyScript `json:"script"`
 }
 
 // policyState is the engine's policy runner state.
@@ -116,20 +134,36 @@ func (l *policyLedger) entry(p *policyItem) *ledgerEntry {
 	return en
 }
 
+// retrying reports whether a failed policy has retries left.
+func retrying(p *policyItem, en *ledgerEntry) bool {
+	return en.Failures > 0 && p.Retry != nil && en.Failures <= p.Retry.Attempts
+}
+
 // due reports whether a policy may run now for user, and if not, why.
 func due(p *policyItem, en *ledgerEntry, user string, now time.Time) (bool, string) {
+	if retrying(p, en) {
+		return true, ""
+	}
+	// A failed run with no retries left counts as a run.
+	last, verb := en.LastSuccess, "ran"
+	if en.Failures > 0 && en.LastFailure.After(last) {
+		last, verb = en.LastFailure, "failed"
+	}
 	since := func(d time.Duration) (bool, string) {
-		if en.LastSuccess.IsZero() || now.Sub(en.LastSuccess) >= d {
+		if last.IsZero() || now.Sub(last) >= d {
 			return true, ""
 		}
-		return false, "ran " + en.LastSuccess.Format(time.RFC3339)
+		return false, verb + " " + last.Format(time.RFC3339)
 	}
 	switch p.Frequency {
 	case protocol.FrequencyOngoing:
 		return true, ""
 	case protocol.FrequencyOncePerComputer:
-		if en.LastSuccess.IsZero() {
+		if last.IsZero() {
 			return true, ""
+		}
+		if verb == "failed" {
+			return false, "failed on this computer; flush the policy to run it again"
 		}
 		return false, "already ran on this computer"
 	case protocol.FrequencyOncePerUserPerComputer, protocol.FrequencyOncePerUser:
@@ -151,6 +185,90 @@ func due(p *policyItem, en *ledgerEntry, user string, now time.Time) (bool, stri
 		return since(30 * 24 * time.Hour)
 	}
 	return false, "unknown frequency " + p.Frequency
+}
+
+// NetInfo is what policy network limits look at.
+type NetInfo struct {
+	Addrs []netip.Addr
+	// Wired is true when a wired (Ethernet) interface is up with an
+	// address.
+	Wired bool
+}
+
+// allowed checks a policy's limits: dates, days, hours and network. now
+// is in the device's time zone.
+func allowed(l *protocol.PolicyLimits, now time.Time, network func() NetInfo) (bool, string) {
+	if l == nil {
+		return true, ""
+	}
+	if !l.ActiveFrom.IsZero() && now.Before(l.ActiveFrom) {
+		return false, "not active until " + l.ActiveFrom.Local().Format("2006-01-02 15:04")
+	}
+	if !l.ActiveUntil.IsZero() && !now.Before(l.ActiveUntil) {
+		return false, "expired " + l.ActiveUntil.Local().Format("2006-01-02 15:04")
+	}
+	if len(l.Days) > 0 {
+		day := strings.ToLower(now.Weekday().String()[:3])
+		if !slices.Contains(l.Days, day) {
+			return false, "not allowed on " + now.Weekday().String()
+		}
+	}
+	if l.Start != "" || l.End != "" {
+		m := now.Hour()*60 + now.Minute()
+		mins := func(s string) int {
+			t, _ := time.Parse("15:04", s)
+			return t.Hour()*60 + t.Minute()
+		}
+		in := true
+		switch {
+		case l.Start != "" && l.End != "" && mins(l.Start) < mins(l.End):
+			in = m >= mins(l.Start) && m < mins(l.End)
+		case l.Start != "" && l.End != "":
+			in = m >= mins(l.Start) || m < mins(l.End)
+		case l.Start != "":
+			in = m >= mins(l.Start)
+		default:
+			in = m < mins(l.End)
+		}
+		if !in {
+			return false, fmt.Sprintf("outside the allowed hours (%s to %s)", or(l.Start, "00:00"), or(l.End, "24:00"))
+		}
+	}
+	if l.WiredOnly || len(l.Networks) > 0 {
+		if network == nil {
+			return false, "network limits can't be checked here"
+		}
+		n := network()
+		if l.WiredOnly && !n.Wired {
+			return false, "no wired connection"
+		}
+		if len(l.Networks) > 0 && !inNetworks(n.Addrs, l.Networks) {
+			return false, "not on an allowed network"
+		}
+	}
+	return true, ""
+}
+
+func or(s, def string) string {
+	if s == "" {
+		return def
+	}
+	return s
+}
+
+func inNetworks(addrs []netip.Addr, networks []string) bool {
+	for _, n := range networks {
+		pfx, err := netip.ParsePrefix(n)
+		if err != nil {
+			continue
+		}
+		for _, a := range addrs {
+			if pfx.Contains(a.Unmap()) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // FirePolicies runs the policies that trigger matches and that are due.
@@ -178,10 +296,14 @@ func (e *Engine) firePolicies(ctx context.Context, trigger, event, user string, 
 	}
 	var runs []protocol.PolicyRun
 	for _, p := range e.policies() {
-		if !slices.Contains(p.Triggers, trigger) || (trigger == protocol.TriggerCustom && p.CustomEvent != event) {
+		if trigger == protocol.TriggerCustom && p.CustomEvent != event {
 			continue
 		}
 		en := l.entry(&p)
+		retryNow := trigger == protocol.TriggerCheckIn && retrying(&p, en) && p.Retry.On == protocol.RetryCheckIn
+		if !slices.Contains(p.Triggers, trigger) && !retryNow {
+			continue
+		}
 		if only != nil && !only(&p, en) {
 			continue
 		}
@@ -190,31 +312,58 @@ func (e *Engine) firePolicies(ctx context.Context, trigger, event, user string, 
 			e.Log.Debug("policy not due", "policy", p.Name, "trigger", trigger, "reason", why)
 			continue
 		}
-		e.Log.Info("running policy", "policy", p.Name, "trigger", trigger, "user", user)
+		if ok, why := allowed(p.Limits, now, e.Network); !ok {
+			e.Log.Info("policy not run: outside its limits", "policy", p.Name, "trigger", trigger, "reason", why)
+			continue
+		}
+		e.Log.Info("running policy", "policy", p.Name, "trigger", trigger, "user", user, "attempt", en.Failures+1)
 		run := e.runPolicy(ctx, &p, trigger, user)
 		e.Log.Info("policy finished", "policy", p.Name, "status", run.Status)
-		if run.Status == protocol.RunSucceeded {
-			en.LastSuccess = time.Unix(run.FinishedAt, 0)
-			if user != "" {
-				if en.Users == nil {
-					en.Users = map[string]time.Time{}
+		finished := time.Unix(run.FinishedAt, 0)
+		counts := run.Status == protocol.RunSucceeded
+		if counts {
+			en.LastSuccess, en.Failures, en.LastFailure = finished, 0, time.Time{}
+		} else {
+			en.Failures++
+			en.LastFailure = finished
+			counts = !retrying(&p, en)
+			if p.Retry != nil {
+				if counts {
+					run.Output += fmt.Sprintf("Giving up after %d attempts.\n", en.Failures)
+				} else {
+					when := "the next time it is triggered"
+					if p.Retry.On == protocol.RetryCheckIn {
+						when = "at the next check-in"
+					}
+					run.Output += fmt.Sprintf("Attempt %d of %d failed; trying again %s.\n", en.Failures, p.Retry.Attempts+1, when)
 				}
-				en.Users[user] = en.LastSuccess
 			}
+		}
+		if counts && user != "" {
+			if en.Users == nil {
+				en.Users = map[string]time.Time{}
+			}
+			en.Users[user] = finished
 		}
 		runs = append(runs, run)
 	}
 	e.saveLedger()
-	if len(runs) > 0 {
-		e.mu.Lock()
-		e.pending = mergeReports(e.pending, &protocol.StatusReport{PolicyRuns: runs})
-		e.mu.Unlock()
-		select {
-		case e.ready <- struct{}{}:
-		default:
-		}
-	}
+	e.reportRuns(runs)
 	return runs
+}
+
+// reportRuns queues runs for the next status report.
+func (e *Engine) reportRuns(runs []protocol.PolicyRun) {
+	if len(runs) == 0 {
+		return
+	}
+	e.mu.Lock()
+	e.pending = mergeReports(e.pending, &protocol.StatusReport{PolicyRuns: runs})
+	e.mu.Unlock()
+	select {
+	case e.ready <- struct{}{}:
+	default:
+	}
 }
 
 // runLog collects a policy run's output, capped at maxRunOutput.
@@ -253,37 +402,16 @@ func (e *Engine) runPolicy(ctx context.Context, p *policyItem, trigger, user str
 	}
 
 	scripts := func(priority string) {
-		for _, s := range p.Scripts {
-			if s.Priority != priority {
+		for _, sc := range p.Scripts {
+			if sc.Priority != priority {
 				continue
 			}
-			if len(s.OSIDs) > 0 && !slices.Contains(s.OSIDs, osID) {
-				log.printf("== Script %s skipped: it is limited to %s, this device is %s\n", s.Name, strings.Join(s.OSIDs, ", "), osID)
+			if priority == protocol.PriorityReboot {
+				e.queueReboot(p, sc, user)
+				log.printf("== Script %s will run at the next startup\n", sc.Name)
 				continue
 			}
-			timeout := time.Duration(s.TimeoutSeconds) * time.Second
-			if timeout <= 0 {
-				timeout = 10 * time.Minute
-			}
-			args := []string{"/", hostname, user}
-			for i := 0; i < 8; i++ {
-				v := ""
-				if i < len(s.Parameters) {
-					v = s.Parameters[i]
-				}
-				args = append(args, v)
-			}
-			log.printf("== Script %s (%s)\n", s.Name, s.Priority)
-			out, err := execScript(ctx, e.Dir, s.Body, args, timeout, true)
-			log.printf("%s", out)
-			if out != "" && !strings.HasSuffix(out, "\n") {
-				log.printf("\n")
-			}
-			if err != nil {
-				log.fail("script %s: %v", s.Name, err)
-			} else {
-				log.printf("Script %s exited 0\n", s.Name)
-			}
+			e.runScript(ctx, &log, sc, osID, hostname, user)
 		}
 	}
 
@@ -374,6 +502,7 @@ func (e *Engine) runPolicy(ctx context.Context, p *policyItem, trigger, user str
 	}
 
 	scripts(protocol.PriorityAfter)
+	scripts(protocol.PriorityReboot)
 
 	if p.Maintenance != nil && p.Maintenance.UpdateInventory {
 		log.printf("== Update inventory\n")
@@ -392,6 +521,101 @@ func (e *Engine) runPolicy(ctx context.Context, p *policyItem, trigger, user str
 		Policy: p.Name, Version: p.version, Trigger: trigger, User: user, Status: status,
 		Output: log.b.String(), StartedAt: started.Unix(), FinishedAt: time.Now().Unix(),
 	}
+}
+
+// runScript runs one policy script into log.
+func (e *Engine) runScript(ctx context.Context, log *runLog, s protocol.PolicyScript, osID, hostname, user string) {
+	if len(s.OSIDs) > 0 && !slices.Contains(s.OSIDs, osID) {
+		log.printf("== Script %s skipped: it is limited to %s, this device is %s\n", s.Name, strings.Join(s.OSIDs, ", "), osID)
+		return
+	}
+	timeout := time.Duration(s.TimeoutSeconds) * time.Second
+	if timeout <= 0 {
+		timeout = 10 * time.Minute
+	}
+	args := []string{"/", hostname, user}
+	for i := 0; i < 8; i++ {
+		v := ""
+		if i < len(s.Parameters) {
+			v = s.Parameters[i]
+		}
+		args = append(args, v)
+	}
+	log.printf("== Script %s (%s)\n", s.Name, s.Priority)
+	out, err := execScript(ctx, e.Dir, s.Body, args, timeout, true)
+	log.printf("%s", out)
+	if out != "" && !strings.HasSuffix(out, "\n") {
+		log.printf("\n")
+	}
+	if err != nil {
+		log.fail("script %s: %v", s.Name, err)
+	} else {
+		log.printf("Script %s exited 0\n", s.Name)
+	}
+}
+
+// queueReboot keeps a "reboot" script for the next startup. Called with
+// pol.mu held.
+func (e *Engine) queueReboot(p *policyItem, s protocol.PolicyScript, user string) {
+	l := e.loadLedger()
+	boot := ""
+	if e.BootID != nil {
+		boot = e.BootID()
+	}
+	l.Reboot = slices.DeleteFunc(l.Reboot, func(r rebootScript) bool { return r.Policy == p.Name && r.Script.Name == s.Name })
+	l.Reboot = append(l.Reboot, rebootScript{Policy: p.Name, Version: p.version, User: user, BootID: boot, Script: s})
+}
+
+// runRebootScripts runs the scripts queued before the current boot, one
+// run per policy, reported with the startup trigger.
+func (e *Engine) runRebootScripts(ctx context.Context) {
+	if e.BootID == nil {
+		return
+	}
+	boot := e.BootID()
+	e.pol.mu.Lock()
+	defer e.pol.mu.Unlock()
+	l := e.loadLedger()
+	if boot == "" || !slices.ContainsFunc(l.Reboot, func(r rebootScript) bool { return r.BootID != boot }) {
+		return
+	}
+	facts := e.Facts()
+	osID, _ := facts["os.id"].(string)
+	hostname, _ := facts["device.hostname"].(string)
+	var runs []protocol.PolicyRun
+	var keep []rebootScript
+	byPolicy := map[string][]rebootScript{}
+	var order []string
+	for _, r := range l.Reboot {
+		if r.BootID == boot {
+			keep = append(keep, r)
+			continue
+		}
+		if byPolicy[r.Policy] == nil {
+			order = append(order, r.Policy)
+		}
+		byPolicy[r.Policy] = append(byPolicy[r.Policy], r)
+	}
+	for _, name := range order {
+		started := time.Now()
+		var log runLog
+		rs := byPolicy[name]
+		for _, r := range rs {
+			e.Log.Info("running script queued for startup", "policy", name, "script", r.Script.Name)
+			e.runScript(ctx, &log, r.Script, osID, hostname, r.User)
+		}
+		status := protocol.RunSucceeded
+		if log.failed {
+			status = protocol.RunFailed
+		}
+		runs = append(runs, protocol.PolicyRun{
+			Policy: name, Version: rs[0].Version, Trigger: protocol.TriggerStartup, User: rs[0].User, Status: status,
+			Output: log.b.String(), StartedAt: started.Unix(), FinishedAt: time.Now().Unix(),
+		})
+	}
+	l.Reboot = keep
+	e.saveLedger()
+	e.reportRuns(runs)
 }
 
 func (e *Engine) host() sys.Host {
@@ -456,6 +680,7 @@ func (e *Engine) runPolicyLoop(ctx context.Context) {
 	watch := time.NewTicker(watchEvery)
 	defer watch.Stop()
 	for {
+		e.runRebootScripts(ctx)
 		if e.Current() != nil {
 			if startup {
 				startup = false

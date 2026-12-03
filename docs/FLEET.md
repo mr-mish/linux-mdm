@@ -70,7 +70,7 @@ More devices are fine. Enrolling the same machine twice isn't, so use one enroll
 
 ## Upgrading agents
 
-From 0.8.0 on, agents update themselves when the server has a newer version (see [UPGRADE.md](UPGRADE.md)). Agents older than that, marked `reinstall` in the console, need the install command run on them once more: any enrollment string from this server works, even a used one. The script checks the server, installs the newer package, keeps the enrollment and restarts the agent.
+From 0.9.0 on, agents update themselves when the server has a newer version (see [UPGRADE.md](UPGRADE.md)). Agents older than that, marked `reinstall` in the console, need the install command run on them once more: any enrollment string from this server works, even a used one. The script checks the server, installs the newer package, keeps the enrollment and restarts the agent.
 
 ## Upgrading the server
 

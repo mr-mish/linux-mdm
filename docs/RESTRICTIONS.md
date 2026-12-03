@@ -13,7 +13,7 @@ Start a new profile in **report** mode: devices show what would change and chang
 | `desktop.lockdown` | GNOME desktop restrictions | USB automount, camera and microphone in apps, printing, user switching, lock screen notifications, location, recent files, Alt+F2. | GNOME |
 | `security.passwords` | Password policy | Length, character types, repeats, user name and dictionary checks, root too; expiry, minimum age and warning, optionally for existing users. Installs pam_pwquality and its dictionary if missing. | All |
 | `security.lockout` | Login lockout | Locks an account after N failed logins (console, desktop, sudo, SSH passwords) for a time, or until an admin runs `sudo faillock --user NAME --reset`. | All (pam_faillock via pam-auth-update or authselect) |
-| `system.banner` | Login banner | A notice on the console login, before SSH login, on the GNOME login screen and after login. The original files come back on retire. | All; SSH and GNOME parts where present |
+| `system.banner` | Login banner | A notice on the console login, before SSH login, on the GNOME login screen and after login. The original files come back when the profile is removed. | All; SSH and GNOME parts where present |
 | `security.kernel` | Kernel and network hardening | Core dumps, dmesg and kernel pointers, ptrace, ASLR, unprivileged eBPF, link protection, IP forwarding, ICMP redirects, source routing, SYN cookies, martians, broadcast pings, plus any custom sysctl. | All |
 | `system.services` | Services | Stop and disable, or mask, named services. Refuses services the device needs to stay reachable (ssh, mdm-agent, NetworkManager, ...). | All with systemd |
 | `packages.required` | Required software | Installs packages. | apt, dnf |
@@ -21,6 +21,7 @@ Start a new profile in **report** mode: devices show what would change and chang
 | `system.updates` | Automatic updates | Daily security updates, optional restart, optional time. | unattended-upgrades, dnf-automatic |
 | `compliance.encryption` | Disk encryption check | Reports devices whose root file system (and optionally swap) isn't on LUKS. Can't fix it; those devices stay drifted. | All |
 | `security.mac` | SELinux and AppArmor | Requires SELinux enforcing (switches permissive to enforcing) or AppArmor enabled. | Fedora (SELinux), Debian family (AppArmor) |
+| `custom.settings` | Custom settings | Anything the other domains don't cover: whole files (with permissions), single `KEY=VALUE` lines in INI-style files (the rest of the file is kept), GNOME dconf keys with optional locks, Firefox policies (`/etc/firefox/policies/policies.json`) and Chrome/Chromium managed policies. The agent records what each file and key was before, and puts it back when an entry or the whole profile is removed. Agent state, `/proc`, `/sys`, `/dev` and `/run` are off limits. | All; GNOME keys where GNOME is installed |
 
 Each device reports every restriction as `applied`, `drifted`, `failed` or `unsupported`, with a reason. `unsupported` is expected where a device can't do something, for example GNOME restrictions on a headless Pi.
 

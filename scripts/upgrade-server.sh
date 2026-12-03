@@ -150,6 +150,6 @@ case $versions in
 esac
 manual=$(printf '%s' "$versions" | sed -n 's/.*"manual":\([0-9]*\).*/\1/p')
 if [ "${manual:-0}" -gt 0 ]; then
-	echo "$manual device(s) run an agent from before 0.8.0, which can't update itself: run the install command on them once more (docs/UPGRADE.md)."
+	echo "$manual device(s) run an agent from before 0.9.0, which can't update itself: run the install command on them once more (docs/UPGRADE.md)."
 fi
 echo "If something is wrong: scripts/restore-server.sh $backup"

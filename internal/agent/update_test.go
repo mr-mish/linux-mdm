@@ -24,7 +24,7 @@ func TestUpdaterTargetsAndInstallCommands(t *testing.T) {
 		h := sys.NewFake(t, c.cmds...)
 		h.On("dpkg --print-architecture", func([]string) (string, error) { return "arm64\n", nil })
 		h.On("uname -m", func([]string) (string, error) { return "aarch64\n", nil })
-		u := &Updater{Host: h, Current: "0.8.0"}
+		u := &Updater{Host: h, Current: "0.9.0"}
 		f, a, err := u.Target(ctx)
 		if err != nil || f != c.format || a != c.arch {
 			t.Fatalf("%v: target %s %s %v", c.cmds, f, a, err)
@@ -46,7 +46,7 @@ func TestUpdaterTargetsAndInstallCommands(t *testing.T) {
 }
 
 func TestUpdaterNeedsSystemd(t *testing.T) {
-	u := &Updater{Host: sys.NewFake(t, "dpkg"), Current: "0.8.0"}
+	u := &Updater{Host: sys.NewFake(t, "dpkg"), Current: "0.9.0"}
 	if err := u.Start(context.Background(), "deb", "/x/p.deb", "/x/l"); err == nil || !strings.Contains(err.Error(), "systemd") {
 		t.Fatalf("got %v", err)
 	}

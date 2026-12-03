@@ -52,6 +52,10 @@ type Policy struct {
 	Targets     []string   `json:"targets"`
 	Exclusions  []string   `json:"exclusions"`
 	Spec        PolicySpec `json:"spec"`
+	// Retry and Limits say when a failed policy runs again, and when and
+	// where it may run at all.
+	Retry  *protocol.PolicyRetry  `json:"retry,omitempty"`
+	Limits *protocol.PolicyLimits `json:"limits,omitempty"`
 	// Version goes up whenever the policy changes, and never goes back,
 	// even if the policy is deleted and created again.
 	Version   uint64    `json:"version"`

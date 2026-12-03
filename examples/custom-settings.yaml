@@ -1,0 +1,27 @@
+# Settings no built-in restriction covers.
+#   mdmctl profile apply -f examples/custom-settings.yaml
+name: custom-settings
+enforcement: remediate
+assign_to: [all]
+declarations:
+  - domain: custom.settings
+    settings:
+      keys:
+        # Lock the screen instead of suspending when a laptop lid closes.
+        - path: /etc/systemd/logind.conf
+          section: Login
+          key: HandleLidSwitch
+          value: lock
+      files:
+        - path: /etc/profile.d/company.sh
+          mode: "0644"
+          content: |
+            export COMPANY_HELPDESK=https://help.example.com
+      dconf:
+        - key: /org/gnome/desktop/interface/clock-format
+          value: "'24h'"
+          lock: true
+      firefox_policies: |
+        {"DisableTelemetry": true, "Homepage": {"URL": "https://intranet.example.com", "Locked": true}}
+      chrome_policies: |
+        {"MetricsReportingEnabled": false, "HomepageLocation": "https://intranet.example.com"}

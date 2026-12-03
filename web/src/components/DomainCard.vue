@@ -23,7 +23,8 @@ const summary = computed(() => {
     if (f.type === 'bool') {
       if (v === true) on.push(f.label)
       else if (f.tristate) on.push(`${f.label}: off`)
-    } else if (Array.isArray(v)) on.push(`${f.label}: ${v.join(', ')}`)
+    } else if (f.type === 'rows' && Array.isArray(v)) on.push(`${f.label}: ${v.length}`)
+    else if (Array.isArray(v)) on.push(`${f.label}: ${v.join(', ')}`)
     else if (typeof v === 'object') on.push(f.label)
     else if (f.type === 'text') on.push(f.label)
     else on.push(`${f.label}: ${f.options?.find((o) => o.value === v)?.label ?? v}${f.unit ? ` ${f.unit}` : ''}`)
@@ -69,7 +70,7 @@ function setRaw(v: string) {
     </header>
     <div v-if="open" class="body">
       <p v-if="info" class="muted" style="margin: 0 0 4px">{{ info.summary }}</p>
-      <p v-if="info?.platforms" class="muted small" style="margin: 0 0 14px">{{ info.platforms }}<template v-if="info.on_retire"> When a device is retired: {{ info.on_retire }}</template></p>
+      <p v-if="info?.platforms" class="muted small" style="margin: 0 0 14px">{{ info.platforms }}<template v-if="info.on_retire"> When the profile is removed or the device retired: {{ info.on_retire }}</template></p>
       <template v-if="info">
         <div class="fields">
           <FieldInput v-for="f in basic" :key="f.key" :field="f" :id-prefix="domain" :model-value="settings[f.key]" @update:model-value="(v) => setField(f.key, v)" />

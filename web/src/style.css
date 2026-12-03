@@ -182,6 +182,9 @@ textarea.prose { font-family: inherit; font-size: 14px; min-height: 0; }
 button.link { border: none; background: none; padding: 2px 0; color: var(--accent); font-weight: 500; }
 button.link:hover:not(:disabled) { background: none; text-decoration: underline; }
 fieldset.nested { border: 1px solid var(--border); border-radius: 8px; padding: 12px; margin: 0; display: grid; gap: 12px; }
+.rows-input { display: grid; gap: 10px; justify-items: start; }
+.rows-input > fieldset { width: 100%; box-sizing: border-box; }
+.rows-input legend { display: flex; gap: 8px; align-items: center; padding: 0 4px; }
 .tabs { display: flex; gap: 4px; margin: 20px 0 12px; border-bottom: 1px solid var(--border); }
 .tabs button { border: none; border-bottom: 2px solid transparent; border-radius: 0; background: none; padding: 8px 12px; color: var(--muted); }
 .tabs button.active { color: var(--text); border-bottom-color: var(--accent); }

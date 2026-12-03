@@ -3,6 +3,7 @@ package agent
 import (
 	"bufio"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"sort"
@@ -102,4 +103,42 @@ func NetState() string {
 	}
 	sort.Strings(parts)
 	return strings.Join(parts, ",")
+}
+
+// Network returns the addresses of the interfaces that are up, and
+// whether one of them is wired: a physical interface that isn't wireless.
+func Network() NetInfo {
+	var n NetInfo
+	ifs, err := net.Interfaces()
+	if err != nil {
+		return n
+	}
+	for _, i := range ifs {
+		if i.Flags&net.FlagUp == 0 || i.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		addrs, _ := i.Addrs()
+		has := false
+		for _, a := range addrs {
+			ipn, ok := a.(*net.IPNet)
+			if !ok || ipn.IP.IsLinkLocalUnicast() {
+				continue
+			}
+			if ip, ok := netip.AddrFromSlice(ipn.IP); ok {
+				n.Addrs = append(n.Addrs, ip.Unmap())
+				has = true
+			}
+		}
+		if !has {
+			continue
+		}
+		dir := "/sys/class/net/" + i.Name
+		_, dev := os.Stat(dir + "/device")
+		_, wl := os.Stat(dir + "/wireless")
+		_, phy := os.Stat(dir + "/phy80211")
+		if dev == nil && wl != nil && phy != nil {
+			n.Wired = true
+		}
+	}
+	return n
 }

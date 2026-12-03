@@ -24,7 +24,7 @@ const picked = ref<string[]>([])
 const excluded = ref<string[]>([])
 const showExclusions = ref(false)
 
-interface ScriptRow { name: string; priority: 'before' | 'after'; params: string[] }
+interface ScriptRow { name: string; priority: 'before' | 'after' | 'reboot'; params: string[] }
 interface PackageRow { action: 'install' | 'remove'; names: string; debian: string; fedora: string }
 const scripts = ref<ScriptRow[]>([])
 const packages = ref<PackageRow[]>([])
@@ -32,6 +32,27 @@ const command = ref('')
 const deleteFiles = ref('')
 const killProcs = ref('')
 const updateInventory = ref(false)
+
+const retryOn = ref<'' | 'check_in' | 'trigger'>('')
+const retryAttempts = ref(3)
+const days = ref<string[]>([])
+const startTime = ref('')
+const endTime = ref('')
+const wiredOnly = ref(false)
+const networks = ref('')
+const activeFrom = ref('')
+const activeUntil = ref('')
+const showLimits = ref(false)
+const dayNames: [string, string][] = [['mon', 'Mon'], ['tue', 'Tue'], ['wed', 'Wed'], ['thu', 'Thu'], ['fri', 'Fri'], ['sat', 'Sat'], ['sun', 'Sun']]
+
+// datetime-local inputs work in local time without a zone.
+function toLocalInput(iso?: string): string {
+  if (!iso) return ''
+  const d = new Date(iso)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+const fromLocalInput = (v: string) => (v ? new Date(v).toISOString() : undefined)
 
 const library = ref<Script[]>([])
 const devices = ref<Device[]>([])
@@ -83,6 +104,17 @@ onMounted(async () => {
       deleteFiles.value = (p.spec.files?.delete_files ?? []).join('\n')
       killProcs.value = (p.spec.files?.kill_processes ?? []).join('\n')
       updateInventory.value = !!p.spec.maintenance?.update_inventory
+      retryOn.value = p.retry?.on ?? ''
+      retryAttempts.value = p.retry?.attempts ?? 3
+      const l = p.limits ?? {}
+      days.value = l.days ?? []
+      startTime.value = l.start ?? ''
+      endTime.value = l.end ?? ''
+      wiredOnly.value = !!l.wired_only
+      networks.value = (l.networks ?? []).join('\n')
+      activeFrom.value = toLocalInput(l.active_from)
+      activeUntil.value = toLocalInput(l.active_until)
+      showLimits.value = !!p.limits
       version.value = p.version
       deviceCount.value = p.devices
       await loadRuns()
@@ -135,7 +167,21 @@ function request(): PolicyRequest {
     }),
     files: files.command || files.delete_files.length || files.kill_processes.length ? files : undefined,
     maintenance: updateInventory.value ? { update_inventory: true } : undefined,
+    retry: retryOn.value && frequency.value !== 'ongoing' ? { on: retryOn.value, attempts: Number(retryAttempts.value) } : undefined,
+    limits: {
+      days: days.value.length ? dayNames.map(([d]) => d).filter((d) => days.value.includes(d)) : undefined,
+      start: startTime.value || undefined,
+      end: endTime.value || undefined,
+      wired_only: wiredOnly.value || undefined,
+      networks: words(networks.value).length ? words(networks.value) : undefined,
+      active_from: fromLocalInput(activeFrom.value),
+      active_until: fromLocalInput(activeUntil.value),
+    },
   }
+}
+
+function toggleDay(d: string, on: boolean) {
+  days.value = on ? [...days.value, d] : days.value.filter((x) => x !== d)
 }
 
 async function save() {
@@ -246,11 +292,26 @@ async function flush() {
           </select>
           <p class="help">
             <template v-if="frequency === 'ongoing'">Runs every time a trigger fires.</template>
-            <template v-else-if="frequency === 'once_per_computer'">Runs once on each device until it succeeds. Flush the logs to run it again.</template>
+            <template v-else-if="frequency === 'once_per_computer'">Runs once on each device. Flush the logs to run it again.</template>
             <template v-else-if="frequency === 'once_per_user'">Runs once for each user, on whichever device they log in to first.</template>
             <template v-else-if="frequency === 'once_per_user_per_computer'">Runs once for each user on each device.</template>
-            <template v-else>At most this often on each device. A failed run doesn't count.</template>
+            <template v-else>At most this often on each device.</template>
+            <template v-if="frequency !== 'ongoing'"> A failed run counts as a run unless it is set to retry.</template>
           </p>
+          <template v-if="frequency !== 'ongoing'">
+            <label for="pretry" style="margin-top: 12px">If it fails</label>
+            <div class="row" style="margin: 0">
+              <select id="pretry" v-model="retryOn" style="width: auto">
+                <option value="">Don't retry</option>
+                <option value="check_in">Retry at the next check-in</option>
+                <option value="trigger">Retry the next time it's triggered</option>
+              </select>
+              <template v-if="retryOn">
+                <input id="pattempts" v-model.number="retryAttempts" type="number" min="1" max="10" style="width: 80px" aria-label="Retry attempts" />
+                <span class="muted">more {{ retryAttempts === 1 ? 'time' : 'times' }}</span>
+              </template>
+            </div>
+          </template>
           <p v-if="userTriggerless" class="help" style="color: var(--warn)">Per-user policies only run when someone is logged in. Add the Login trigger so they run as soon as a user signs in.</p>
         </div>
       </div>
@@ -276,7 +337,48 @@ async function flush() {
       </div>
     </div>
 
-    <p class="muted small" style="margin: 18px 0 0">Each run goes in this order: scripts set to run before, packages, files and processes, scripts set to run after, then maintenance.</p>
+    <div class="card">
+      <div class="row" style="justify-content: space-between">
+        <h2 style="margin: 0">Limits</h2>
+        <button v-if="!showLimits" type="button" class="link-button" @click="showLimits = true">+ Limit when and where it runs</button>
+      </div>
+      <p v-if="!showLimits" class="muted small" style="margin: 6px 0 0">Runs any day, at any time, on any network.</p>
+      <template v-else>
+        <p class="muted small">Days and hours are in each device's own time zone. Outside them a trigger is ignored, and the policy runs at the next trigger that falls inside.</p>
+        <div class="grid-2" style="gap: 16px">
+          <fieldset class="field" style="border: none; padding: 0; margin: 0">
+            <legend style="font-weight: 600; margin-bottom: 6px">Days</legend>
+            <div class="days">
+              <label v-for="[d, l] in dayNames" :key="d" class="check"><input type="checkbox" :checked="days.includes(d)" @change="toggleDay(d, ($event.target as HTMLInputElement).checked)" /><span>{{ l }}</span></label>
+            </div>
+            <p class="help">None ticked means every day.</p>
+          </fieldset>
+          <div class="field">
+            <label for="pstart">Hours</label>
+            <div class="row" style="margin: 0">
+              <input id="pstart" v-model="startTime" type="time" aria-label="From" style="width: auto" />
+              <span class="muted">to</span>
+              <input id="pend" v-model="endTime" type="time" aria-label="Until" style="width: auto" />
+            </div>
+            <p class="help">An end before the start spans midnight, e.g. 22:00 to 06:00.</p>
+          </div>
+          <div class="field">
+            <label for="pnets">Networks</label>
+            <textarea id="pnets" v-model="networks" class="mono" style="min-height: 60px" placeholder="Any, or e.g. 10.20.0.0/16" />
+            <label class="check" style="margin-top: 6px"><input v-model="wiredOnly" type="checkbox" /><span>Only on a wired connection</span></label>
+          </div>
+          <div class="field">
+            <label for="pfrom">Active from</label>
+            <input id="pfrom" v-model="activeFrom" type="datetime-local" />
+            <label for="puntil" style="margin-top: 8px">Expires</label>
+            <input id="puntil" v-model="activeUntil" type="datetime-local" />
+            <p class="help">In your time zone. Leave empty for no start or end date.</p>
+          </div>
+        </div>
+      </template>
+    </div>
+
+    <p class="muted small" style="margin: 18px 0 0">Each run goes in this order: scripts set to run before, packages, files and processes, scripts set to run after, then maintenance. Scripts set to run at reboot wait for the device's next startup.</p>
 
     <div class="card">
       <h2>Scripts</h2>
@@ -291,6 +393,7 @@ async function flush() {
             <select v-model="r.priority" :aria-label="`When ${r.name} runs`" style="width: auto">
               <option value="before">Before other payloads</option>
               <option value="after">After other payloads</option>
+              <option value="reboot">At the next startup</option>
             </select>
             <button type="button" class="ghost" :aria-label="`Remove ${r.name}`" @click="scripts.splice(i, 1)">Remove</button>
           </div>
@@ -384,5 +487,7 @@ async function flush() {
 .payload { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; }
 .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px 12px; margin-top: 8px; }
 .grid-3 .field { margin-bottom: 0; }
+.days { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.days .check { margin: 0; }
 @media (max-width: 720px) { .grid-3 { grid-template-columns: 1fr; } }
 </style>

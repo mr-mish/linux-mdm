@@ -46,10 +46,10 @@ func newUpdEnv(t *testing.T, autoOff bool) *updEnv {
 	t.Helper()
 	sh := newShared(t)
 	sh.downloads = t.TempDir()
-	writePkg(t, sh.downloads, "mdm-agent_0.8.0_arm64.deb", "old arm64 deb")
-	writePkg(t, sh.downloads, "mdm-agent_0.9.0_arm64.deb", "new arm64 deb")
-	writePkg(t, sh.downloads, "mdm-agent_0.9.0_amd64.deb", "new amd64 deb")
-	writePkg(t, sh.downloads, "mdm-agent-0.9.0-1.aarch64.rpm", "new aarch64 rpm")
+	writePkg(t, sh.downloads, "mdm-agent_0.9.0_arm64.deb", "old arm64 deb")
+	writePkg(t, sh.downloads, "mdm-agent_0.10.0_arm64.deb", "new arm64 deb")
+	writePkg(t, sh.downloads, "mdm-agent_0.10.0_amd64.deb", "new amd64 deb")
+	writePkg(t, sh.downloads, "mdm-agent-0.10.0-1.aarch64.rpm", "new aarch64 rpm")
 	u := &updEnv{env: sh.node(t, nil), downloads: sh.downloads, restart: make(chan string, 4)}
 	if autoOff {
 		u.setAuto(t, false)
@@ -145,12 +145,12 @@ func TestAgentAutoUpdate(t *testing.T) {
 
 	var v server.VersionsView
 	u.admin(t, "GET", "/v1/admin/versions", nil, &v)
-	if v.Agent.Version != "0.9.0" || len(v.Agent.Packages) != 3 || !v.AutoUpdate {
+	if v.Agent.Version != "0.10.0" || len(v.Agent.Packages) != 3 || !v.AutoUpdate {
 		t.Fatalf("versions: %+v", v)
 	}
 
 	old, stopOld := context.WithCancel(ctx)
-	u.run(t, old, "0.8.0")
+	u.run(t, old, "0.9.0")
 	// The server queues an update on connect; the agent downloads the
 	// arm64 .deb, checks its hash and hands it to systemd-run.
 	select {
@@ -167,14 +167,14 @@ func TestAgentAutoUpdate(t *testing.T) {
 	// The package restarts the agent on the new version.
 	stopOld()
 	u.waitOnline(t, u.id, false)
-	u.run(t, ctx, "0.9.0")
+	u.run(t, ctx, "0.10.0")
 	c := u.waitUpdate(t)
-	if c.State != store.CmdSucceeded || c.Version != "0.9.0" {
+	if c.State != store.CmdSucceeded || c.Version != "0.10.0" {
 		t.Fatalf("update command: %+v", c)
 	}
 	var dv server.DeviceView
 	u.admin(t, "GET", "/v1/admin/devices/"+u.id, nil, &dv)
-	if dv.AgentVersion != "0.9.0" || dv.AgentOutdated {
+	if dv.AgentVersion != "0.10.0" || dv.AgentOutdated {
 		t.Fatalf("device after update: %+v", dv)
 	}
 	if _, err := os.Stat(filepath.Join(u.dir, "update.json")); !os.IsNotExist(err) {
@@ -191,7 +191,7 @@ func TestAgentUpdateFailsAndIsNotRetried(t *testing.T) {
 	u.onInstall = func(string) bool { return false }
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	u.run(t, ctx, "0.8.0")
+	u.run(t, ctx, "0.9.0")
 	c := u.waitUpdate(t)
 	if c.State != store.CmdFailed || !strings.Contains(c.Detail, "dpkg was interrupted") {
 		t.Fatalf("failed update: %+v", c)
@@ -231,12 +231,12 @@ func TestAgentUpdateRejectsTamperedPackage(t *testing.T) {
 	// time, so the server still signs the original hash.
 	var v server.VersionsView
 	u.admin(t, "GET", "/v1/admin/versions", nil, &v)
-	p := filepath.Join(u.downloads, "mdm-agent_0.9.0_arm64.deb")
+	p := filepath.Join(u.downloads, "mdm-agent_0.10.0_arm64.deb")
 	st, _ := os.Stat(p)
-	writePkg(t, u.downloads, "mdm-agent_0.9.0_arm64.deb", "bad arm64 deb")
+	writePkg(t, u.downloads, "mdm-agent_0.10.0_arm64.deb", "bad arm64 deb")
 	_ = os.Chtimes(p, st.ModTime(), st.ModTime())
 
-	u.run(t, ctx, "0.8.0")
+	u.run(t, ctx, "0.9.0")
 	u.waitOnline(t, u.id, true)
 	if cs := u.commands(t); len(cs) != 0 {
 		t.Fatalf("auto update off, but commands queued: %+v", cs)
