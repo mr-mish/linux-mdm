@@ -72,9 +72,13 @@ func (a *Agent) Run(ctx context.Context) error {
 		a.MaxBackoff = time.Minute
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	engineDone := make(chan struct{})
+	defer func() {
+		cancel()
+		<-engineDone // the engine stops writing before Run returns
+	}()
 	if a.Engine != nil {
-		go a.Engine.Run(ctx)
+		go func() { a.Engine.Run(ctx); close(engineDone) }()
 		if a.Control {
 			go func() {
 				if err := a.Engine.ServeControl(ctx); err != nil {
@@ -89,6 +93,8 @@ func (a *Agent) Run(ctx context.Context) error {
 				}
 			}()
 		}
+	} else {
+		close(engineDone)
 	}
 	backoff := time.Second
 	for {

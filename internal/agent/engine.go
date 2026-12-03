@@ -255,11 +255,15 @@ func (e *Engine) TakeReport() *protocol.StatusReport {
 func (e *Engine) Run(ctx context.Context) {
 	t := time.NewTicker(e.Interval)
 	defer t.Stop()
-	go e.runPolicyLoop(ctx)
+	// Return only once the policy loop has stopped, so nothing writes to
+	// the state folder after Run returns.
+	policiesDone := make(chan struct{})
+	go func() { e.runPolicyLoop(ctx); close(policiesDone) }()
 	e.Kick()
 	for {
 		select {
 		case <-ctx.Done():
+			<-policiesDone
 			return
 		case <-e.kick:
 		case <-t.C:
