@@ -21,6 +21,9 @@ import (
 
 const maxScriptOutput = 64 << 10
 
+// attributeRetry is how soon a script that failed runs again.
+const attributeRetry = time.Minute
+
 // ScriptRunner runs a script and returns its standard output.
 type ScriptRunner func(ctx context.Context, script string, timeout time.Duration) (string, error)
 
@@ -81,10 +84,15 @@ func (e *Engine) attributeItems(ctx context.Context, items []protocol.BundleItem
 				timeout = 30 * time.Second
 			}
 			stdout, err := e.RunScript(ctx, a.Script, timeout)
+			at := time.Now()
 			if err != nil {
 				e.Log.Warn("extension attribute script failed", "attribute", a.Name, "err", err)
+				// Try again soon rather than a whole interval later.
+				if retry := at.Add(attributeRetry - interval); retry.Before(at) {
+					at = retry
+				}
 			}
-			prev = attrResult{hash: hash, at: time.Now(), value: attributeValue(stdout)}
+			prev = attrResult{hash: hash, at: at, value: attributeValue(stdout)}
 			e.attrs[a.Name] = prev
 		}
 		out["ea."+a.Name] = prev.value
@@ -122,12 +130,13 @@ func RunScript(dir string) ScriptRunner {
 		}
 		ctx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
-		var cmd *exec.Cmd
-		if strings.HasPrefix(script, "#!") {
-			cmd = exec.CommandContext(ctx, f.Name())
-		} else {
-			cmd = exec.CommandContext(ctx, "/bin/sh", f.Name())
-		}
+		// The file is never executed itself: Linux refuses to exec a file
+		// that another process still has open for writing ("text file
+		// busy"), which happens when a concurrent fork inherits the
+		// descriptor. The #! line is read here and its interpreter run
+		// with the file as an argument, as the kernel would.
+		name, args := interpreter(script)
+		cmd := exec.CommandContext(ctx, name, append(args, f.Name())...)
 		cmd.Dir = "/"
 		cmd.Env = []string{"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C.UTF-8", "HOME=/root"}
 		var stdout limitedBuffer
@@ -143,6 +152,25 @@ func RunScript(dir string) ScriptRunner {
 		}
 		return stdout.String(), err
 	}
+}
+
+// interpreter returns the program and arguments that run a script: its #!
+// line if it has one (with at most one argument, as on Linux), otherwise
+// /bin/sh.
+func interpreter(script string) (string, []string) {
+	if !strings.HasPrefix(script, "#!") {
+		return "/bin/sh", nil
+	}
+	line, _, _ := strings.Cut(script[2:], "\n")
+	line = strings.TrimSpace(line)
+	name, arg, _ := strings.Cut(line, " ")
+	if name == "" {
+		return "/bin/sh", nil
+	}
+	if arg = strings.TrimSpace(arg); arg != "" {
+		return name, []string{arg}
+	}
+	return name, nil
 }
 
 // limitedBuffer keeps the first maxScriptOutput bytes.
