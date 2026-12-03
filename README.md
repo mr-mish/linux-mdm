@@ -71,6 +71,8 @@ Every domain has a catalog entry (labels, help, limits, a recommended starting v
 
 Each device reports every declaration as `applied`, `drifted`, `failed` or `unsupported` (with a reason), plus inventory items (OS, kernel, arch, firewall, SSH, GNOME) whenever they change and as a full snapshot daily. Two profiles that configure the same domain for the same device are rejected at assignment time.
 
+When an enforced profile leaves a device (unassigned, excluded, the device leaves a smart group, or the profile is deleted), the agent takes that domain's settings off again, as it does on retire: drop-in files are deleted and original files come back. Domains that only switch system state (firewall, packages, services, updates, compliance) stay as they are; each catalog entry says which. Report-only profiles never changed anything, so nothing is removed for them.
+
 ## Groups, scope and extension attributes
 
 A profile is assigned to **targets** and can leave out **exclusions**. Each is `all`, a device (hostname or ID) or `group:NAME`, and an exclusion always wins. In YAML these are `assign_to:` and `exclude:`; on the command line `mdmctl profile assign NAME --group G --exclude-group K --exclude-device HOST`.
@@ -164,6 +166,6 @@ docs/           fleet setup guide and demo script
 
 ## Not in the demo yet
 
-Deliberately deferred until after the 31 December demo: KMS/HSM for the signing key, Postgres row-level security (all tables are already tenant-scoped), activation predicates (assignment is server-side for now), agent self-update, staged rollouts, the scale-test harness, and USB/Snap/Flatpak/browser policies. Removing a declaration stops enforcing it but does not undo what it changed.
+Deliberately deferred until after the 31 December demo: KMS/HSM for the signing key, Postgres row-level security (all tables are already tenant-scoped), activation predicates (assignment is server-side for now), agent self-update, staged rollouts, the scale-test harness, and USB/Snap/Flatpak/browser policies.
 
 See the design spec for the full picture.

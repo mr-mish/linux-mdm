@@ -13,7 +13,7 @@ Start a new profile in **report** mode: devices show what would change and chang
 | `desktop.lockdown` | GNOME desktop restrictions | USB automount, camera and microphone in apps, printing, user switching, lock screen notifications, location, recent files, Alt+F2. | GNOME |
 | `security.passwords` | Password policy | Length, character types, repeats, user name and dictionary checks, root too; expiry, minimum age and warning, optionally for existing users. Installs pam_pwquality and its dictionary if missing. | All |
 | `security.lockout` | Login lockout | Locks an account after N failed logins (console, desktop, sudo, SSH passwords) for a time, or until an admin runs `sudo faillock --user NAME --reset`. | All (pam_faillock via pam-auth-update or authselect) |
-| `system.banner` | Login banner | A notice on the console login, before SSH login, on the GNOME login screen and after login. The original files come back on retire. | All; SSH and GNOME parts where present |
+| `system.banner` | Login banner | A notice on the console login, before SSH login, on the GNOME login screen and after login. The original files come back when the profile is removed. | All; SSH and GNOME parts where present |
 | `security.kernel` | Kernel and network hardening | Core dumps, dmesg and kernel pointers, ptrace, ASLR, unprivileged eBPF, link protection, IP forwarding, ICMP redirects, source routing, SYN cookies, martians, broadcast pings, plus any custom sysctl. | All |
 | `system.services` | Services | Stop and disable, or mask, named services. Refuses services the device needs to stay reachable (ssh, mdm-agent, NetworkManager, ...). | All with systemd |
 | `packages.required` | Required software | Installs packages. | apt, dnf |
