@@ -13,11 +13,12 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 COPY --from=web /web/dist/ ./web/dist/
-ARG VERSION=dev
-ARG PKG_VERSION=0.7.0
-RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X github.com/mr-mish/linux-mdm/internal/version.Version=${VERSION}" -o /out/ ./cmd/mdm-server ./cmd/mdmctl
-# Agent packages the server hands to devices (install.sh).
-RUN make deb rpm VERSION=${VERSION} PKG_VERSION=${PKG_VERSION} && mkdir -p /out/downloads /out/data && cp dist/packages/* /out/downloads/
+# The VERSION file sets the server, agent and package version; a build arg
+# overrides it.
+ARG VERSION=
+RUN v=${VERSION:-$(cat VERSION)} && \
+    CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X github.com/mr-mish/linux-mdm/internal/version.Version=$v" -o /out/ ./cmd/mdm-server ./cmd/mdmctl && \
+    make deb rpm VERSION=$v && mkdir -p /out/downloads /out/data && cp dist/packages/* /out/downloads/
 
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=build /out/mdm-server /out/mdmctl /usr/bin/

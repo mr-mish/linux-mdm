@@ -14,6 +14,8 @@ const (
 	ActionLock     = "lock"
 	ActionReenroll = "reenroll"
 	ActionRetire   = "retire"
+	// ActionUpdateAgent installs the server's agent package (Command.Version).
+	ActionUpdateAgent = "update_agent"
 )
 
 // Command states.
@@ -27,10 +29,12 @@ const (
 
 // Command is a remote action queued for a device.
 type Command struct {
-	ID        string    `json:"id"`
-	TenantID  string    `json:"tenant_id"`
-	DeviceID  string    `json:"device_id"`
-	Action    string    `json:"action"`
+	ID       string `json:"id"`
+	TenantID string `json:"tenant_id"`
+	DeviceID string `json:"device_id"`
+	Action   string `json:"action"`
+	// Version is the agent version an update_agent command installs.
+	Version   string    `json:"version,omitempty"`
 	State     string    `json:"state"`
 	Detail    string    `json:"detail,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
@@ -130,11 +134,11 @@ func (m *Memory) RetireDevice(_ context.Context, id string, at time.Time) error 
 
 // --- postgres ---
 
-const commandCols = `id, tenant_id, device_id, action, state, detail, created_at, updated_at`
+const commandCols = `id, tenant_id, device_id, action, version, state, detail, created_at, updated_at`
 
 func scanCommand(row pgx.Row) (*Command, error) {
 	var c Command
-	err := row.Scan(&c.ID, &c.TenantID, &c.DeviceID, &c.Action, &c.State, &c.Detail, &c.CreatedAt, &c.UpdatedAt)
+	err := row.Scan(&c.ID, &c.TenantID, &c.DeviceID, &c.Action, &c.Version, &c.State, &c.Detail, &c.CreatedAt, &c.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -146,8 +150,8 @@ func (p *Postgres) CreateCommand(ctx context.Context, c *Command) error {
 		c.State = CmdPending
 	}
 	got, err := scanCommand(p.Pool.QueryRow(ctx, `
-		INSERT INTO device_commands (id, tenant_id, device_id, action, state) VALUES ($1, $2, $3, $4, $5)
-		RETURNING `+commandCols, c.ID, c.TenantID, c.DeviceID, c.Action, c.State))
+		INSERT INTO device_commands (id, tenant_id, device_id, action, version, state) VALUES ($1, $2, $3, $4, $5, $6)
+		RETURNING `+commandCols, c.ID, c.TenantID, c.DeviceID, c.Action, c.Version, c.State))
 	if err != nil {
 		var se interface{ SQLState() string }
 		if errors.As(err, &se) && se.SQLState() == "23503" {

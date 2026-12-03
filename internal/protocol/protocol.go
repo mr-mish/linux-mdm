@@ -184,8 +184,28 @@ type Command struct {
 	ID       string `json:"id"`
 	TenantID string `json:"tenant_id"`
 	DeviceID string `json:"device_id"`
-	Action   string `json:"action"` // lock, reenroll, retire
+	Action   string `json:"action"` // lock, reenroll, retire, update_agent
 	IssuedAt int64  `json:"issued_at"`
+
+	// Version is the agent version to update to (update_agent).
+	Version string `json:"version,omitempty"`
+	// Packages are the server's agent packages for Version (update_agent).
+	// The agent downloads the one for its package format and architecture
+	// and checks it against SHA256 before installing it.
+	Packages []AgentPackage `json:"packages,omitempty"`
+}
+
+// ActionUpdateAgent asks the agent to install a newer mdm-agent package
+// from the server.
+const ActionUpdateAgent = "update_agent"
+
+// AgentPackage is one agent package the server offers at /downloads/Name.
+type AgentPackage struct {
+	Name   string `json:"name"`
+	Format string `json:"format"` // deb or rpm
+	Arch   string `json:"arch"`   // dpkg architecture (amd64, arm64) or rpm arch (x86_64, aarch64)
+	SHA256 string `json:"sha256"`
+	Size   int64  `json:"size"`
 }
 
 // CommandResult reports how a command went.

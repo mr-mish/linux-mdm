@@ -1,8 +1,10 @@
-VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+# One version for the server, the agent and its packages, from the VERSION
+# file. Bump it for each release: agents update themselves to the version
+# the server ships (see docs/UPGRADE.md).
+VERSION ?= $(shell cat VERSION)
+PKG_VERSION ?= $(VERSION)
 LDFLAGS := -s -w -X github.com/mr-mish/linux-mdm/internal/version.Version=$(VERSION)
 ARCHES  := amd64 arm64
-# Package version (deb/rpm); bump for each fleet rollout.
-PKG_VERSION ?= 0.7.0
 
 .PHONY: all web build test test-pg cross packages deb rpm
 

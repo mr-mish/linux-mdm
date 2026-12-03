@@ -273,7 +273,7 @@ func (s *Server) handleDeviceStatus(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "internal", "status failed")
 		return
 	}
-	view := DeviceStatusView{Device: DeviceView{Device: *d, Online: s.hub.online(d.ID)}, Declarations: decls}
+	view := DeviceStatusView{Device: s.deviceView(d, s.agentRelease().Version), Declarations: decls}
 	view.Groups = s.deviceGroups(ctx, d.ID)
 	view.Policies = s.devicePolicyViews(ctx, d.ID)
 	view.Items, _ = s.cfg.Store.ListStatusItems(ctx, d.ID)

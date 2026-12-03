@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue'
+import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { api, getToken, setToken, unauthorized, ApiError } from './api'
 
 const token = ref(getToken())
@@ -26,6 +26,19 @@ function signOut() {
   setToken(null)
   token.value = null
 }
+
+// The server version, shown at the bottom of the navigation.
+const serverVersion = ref('')
+async function loadVersion() {
+  if (!token.value) return
+  try {
+    serverVersion.value = (await api.versions()).server_version
+  } catch {
+    /* older server or signed out */
+  }
+}
+onMounted(loadVersion)
+watch(token, loadVersion)
 
 const onUnauthorized = () => signOut()
 onMounted(() => unauthorized.addEventListener('unauthorized', onUnauthorized))
@@ -63,6 +76,7 @@ onUnmounted(() => unauthorized.removeEventListener('unauthorized', onUnauthorize
       <RouterLink to="/attributes">Attributes</RouterLink>
       <RouterLink to="/audit">Audit log</RouterLink>
       <div class="spacer" />
+      <div v-if="serverVersion" class="muted mono" style="font-size: 12px; padding: 0 12px 6px" title="Server version">v{{ serverVersion }}</div>
       <a href="#" @click.prevent="signOut">Sign out</a>
     </nav>
     <main class="main">

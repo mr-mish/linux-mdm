@@ -115,7 +115,7 @@ Actions are signed by the tenant signing key like profiles, checked against the 
 
 `make cross` produces static binaries for `linux/amd64` (laptops, VMs) and `linux/arm64` (Raspberry Pi 3/4/5 on 64-bit Raspberry Pi OS or Ubuntu) in `dist/`.
 
-`make packages` turns the agent into `mdm-agent` packages in `dist/packages`: `.deb` for Ubuntu, Debian and Raspberry Pi OS and `.rpm` for Fedora, each for amd64 and arm64. It needs `dpkg-deb` and `rpmbuild` (`apt install rpm` on Debian/Ubuntu). Set the version with `PKG_VERSION=...`. The packages install the binary and the systemd unit, restart an enrolled agent on upgrade, and keep the enrollment on removal.
+`make packages` turns the agent into `mdm-agent` packages in `dist/packages`: `.deb` for Ubuntu, Debian and Raspberry Pi OS and `.rpm` for Fedora, each for amd64 and arm64. It needs `dpkg-deb` and `rpmbuild` (`apt install rpm` on Debian/Ubuntu). The version comes from the `VERSION` file. The packages install the binary and the systemd unit, restart an enrolled agent on upgrade, and keep the enrollment on removal.
 
 Start `mdm-server` with `--downloads-dir dist/packages` (the Docker image does this by itself) and devices install with one command, which the console's **Enroll a device** dialog shows ready to copy:
 
