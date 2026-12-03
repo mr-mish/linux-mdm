@@ -1,0 +1,13 @@
+# Run on demand from a device or another script:
+#   sudo mdm-agent policy --event reset-browser
+name: browser-reset
+category: Support
+triggers: [custom]
+custom_event: reset-browser
+frequency: ongoing
+scope:
+  targets: [all]
+files:
+  kill: [firefox, chrome]
+  delete: [/var/tmp/browser-cache]
+  command: echo "browsers closed for $(hostname)"

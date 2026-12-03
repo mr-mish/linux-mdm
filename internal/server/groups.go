@@ -270,6 +270,12 @@ func (s *Server) groupUsers(ctx context.Context, name string) []string {
 			out = append(out, p.Name)
 		}
 	}
+	pols, _ := s.cfg.Store.ListPolicies(ctx, s.cfg.TenantID)
+	for _, p := range pols {
+		if slices.Contains(p.Targets, t) || slices.Contains(p.Exclusions, t) {
+			out = append(out, "policy "+p.Name)
+		}
+	}
 	return out
 }
 

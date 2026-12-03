@@ -57,6 +57,8 @@ onUnmounted(() => unauthorized.removeEventListener('unauthorized', onUnauthorize
       </div>
       <RouterLink to="/devices">Devices</RouterLink>
       <RouterLink to="/profiles">Profiles</RouterLink>
+      <RouterLink to="/policies">Policies</RouterLink>
+      <RouterLink to="/scripts">Scripts</RouterLink>
       <RouterLink to="/groups">Groups</RouterLink>
       <RouterLink to="/attributes">Attributes</RouterLink>
       <RouterLink to="/audit">Audit log</RouterLink>
@@ -64,7 +66,7 @@ onUnmounted(() => unauthorized.removeEventListener('unauthorized', onUnauthorize
       <a href="#" @click.prevent="signOut">Sign out</a>
     </nav>
     <main class="main">
-      <RouterView />
+      <RouterView :key="$route.path" />
     </main>
   </div>
 </template>

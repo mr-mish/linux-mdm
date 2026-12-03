@@ -1,0 +1,9 @@
+# A library script. The body can be inline (script: |) or in a file next
+# to this YAML (file:).
+#   mdmctl script apply -f examples/scripts/cleanup-tmp.yaml
+name: cleanup-tmp
+category: Maintenance
+notes: Deletes old files from /tmp and /var/tmp.
+parameters: [Days to keep]    # labels for $4 to $11
+timeout_seconds: 300
+file: cleanup-tmp.sh

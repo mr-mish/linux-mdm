@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { setFlash, takeFlash } from '../flash'
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { api, ApiError, type Device, type Group, type ProfileFile } from '../api'
@@ -37,7 +38,7 @@ const yamlText = ref('')
 const yamlDirty = ref(false)
 
 const error = ref('')
-const notice = ref('')
+const notice = ref(takeFlash())
 const busy = ref(false)
 const loading = ref(true)
 const picking = ref(false)
@@ -222,6 +223,7 @@ async function save() {
     if (isNew.value) {
       isNew.value = false
       exists.value = true
+      setFlash(notice.value)
       router.replace(`/profiles/edit/${encodeURIComponent(n)}`)
     }
   } catch (e) {

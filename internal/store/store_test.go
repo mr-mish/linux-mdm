@@ -92,6 +92,7 @@ func TestMemory(t *testing.T) {
 	testStore(t, NewMemory())
 	testProfiles(t, NewMemory())
 	testGroups(t, NewMemory())
+	testPolicies(t, NewMemory())
 	testCommands(t, NewMemory())
 }
 
@@ -115,6 +116,7 @@ func TestPostgres(t *testing.T) {
 	testStore(t, p)
 	testProfiles(t, p)
 	testGroups(t, p)
+	testPolicies(t, p)
 	testCommands(t, p)
 
 	// The audit log is append-only.

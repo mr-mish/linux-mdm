@@ -109,6 +109,28 @@ type Store interface {
 	ListAttributes(ctx context.Context, tenantID string) ([]Attribute, error)
 	DeleteAttribute(ctx context.Context, tenantID, name string) error
 
+	PutScript(ctx context.Context, tenantID string, s *Script) error
+	GetScript(ctx context.Context, tenantID, name string) (*Script, error)
+	ListScripts(ctx context.Context, tenantID string) ([]Script, error)
+	DeleteScript(ctx context.Context, tenantID, name string) error
+
+	// PutPolicy creates or replaces a policy and sets its Version: kept
+	// when nothing changed, otherwise higher than any version the policy
+	// had before, even across deletion.
+	PutPolicy(ctx context.Context, tenantID string, p *Policy) error
+	GetPolicy(ctx context.Context, tenantID, name string) (*Policy, error)
+	ListPolicies(ctx context.Context, tenantID string) ([]Policy, error)
+	DeletePolicy(ctx context.Context, tenantID, name string) error
+	// AddPolicyRuns records runs a device reported.
+	AddPolicyRuns(ctx context.Context, tenantID, deviceID string, runs []PolicyRun) error
+	// ListPolicyRuns returns runs, newest first.
+	ListPolicyRuns(ctx context.Context, tenantID string, f RunFilter) ([]PolicyRun, error)
+	// FlushPolicy deletes a policy's runs on one device ("" = every
+	// device) and records when, so devices start counting again.
+	FlushPolicy(ctx context.Context, tenantID, policy, deviceID string, at time.Time) error
+	// PolicyFlushes returns the last flush per device ("" = every device).
+	PolicyFlushes(ctx context.Context, tenantID, policy string) (map[string]time.Time, error)
+
 	AppendAudit(ctx context.Context, e AuditEntry) error
 	ListAudit(ctx context.Context, tenantID string, limit int) ([]AuditEntry, error)
 

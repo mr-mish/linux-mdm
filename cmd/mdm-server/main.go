@@ -13,6 +13,7 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/mr-mish/linux-mdm/internal/keys"
 	"github.com/mr-mish/linux-mdm/internal/pki"
@@ -40,7 +41,14 @@ func main() {
 	downloadsDir := flag.String("downloads-dir", env("MDM_DOWNLOADS_DIR", ""), "directory of agent .deb/.rpm packages served to devices for install.sh, e.g. dist/packages (MDM_DOWNLOADS_DIR)")
 	debug := flag.Bool("debug", os.Getenv("MDM_DEBUG") != "", "debug logging (MDM_DEBUG)")
 	showVersion := flag.Bool("version", false, "print version and exit")
+	checkIn := flag.Duration("check-in", envDur("MDM_CHECK_IN", 15*time.Minute), "how often devices run recurring check-in policies: 5m, 15m, 30m or 60m (MDM_CHECK_IN)")
 	flag.Parse()
+	switch *checkIn {
+	case 5 * time.Minute, 15 * time.Minute, 30 * time.Minute, time.Hour:
+	default:
+		fmt.Fprintln(os.Stderr, "--check-in must be 5m, 15m, 30m or 60m")
+		os.Exit(2)
+	}
 
 	if *showVersion {
 		fmt.Println(version.Version)
@@ -51,13 +59,13 @@ func main() {
 		level = slog.LevelDebug
 	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
-	if err := run(log, *listen, *publicURL, *dbURL, *dataDir, *keysDir, *adminToken, *extraHosts, *downloadsDir); err != nil {
+	if err := run(log, *listen, *publicURL, *dbURL, *dataDir, *keysDir, *adminToken, *extraHosts, *downloadsDir, *checkIn); err != nil {
 		log.Error("server failed", "err", err)
 		os.Exit(1)
 	}
 }
 
-func run(log *slog.Logger, listen, publicURL, dbURL, dataDir, keysDir, adminToken, extraHosts, downloadsDir string) error {
+func run(log *slog.Logger, listen, publicURL, dbURL, dataDir, keysDir, adminToken, extraHosts, downloadsDir string, checkIn time.Duration) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -104,6 +112,7 @@ func run(log *slog.Logger, listen, publicURL, dbURL, dataDir, keysDir, adminToke
 		}
 	}
 	srv, err := server.New(server.Config{
+		CheckIn:      checkIn,
 		PublicURL:    publicURL,
 		ExtraHosts:   hosts,
 		AdminToken:   adminToken,
@@ -127,4 +136,13 @@ func run(log *slog.Logger, listen, publicURL, dbURL, dataDir, keysDir, adminToke
 	log.Info("linux-mdm server listening", "addr", ln.Addr().String(), "public_url", publicURL, "version", version.Version,
 		"tenant", k.Root.TenantID, "signing_key", k.Signer.Cert.KeyID, "signing_key_expires", k.Signer.Cert.NotAfter, "ca_sha256", ca.Fingerprint(), "console", web.Console() != nil, "downloads", downloadsDir)
 	return srv.Serve(ctx, ln)
+}
+
+func envDur(name string, def time.Duration) time.Duration {
+	if v := os.Getenv(name); v != "" {
+		if d, err := time.ParseDuration(v); err == nil {
+			return d
+		}
+	}
+	return def
 }

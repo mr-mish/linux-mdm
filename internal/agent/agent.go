@@ -38,6 +38,8 @@ type Agent struct {
 	Dir string
 	// Lock locks every desktop session (remote "lock" action).
 	Lock func(context.Context) error
+	// Control serves the local control socket (`mdm-agent policy`).
+	Control bool
 
 	idMu sync.RWMutex // guards ID.TLSCert, replaced by re-enrollment
 }
@@ -70,6 +72,13 @@ func (a *Agent) Run(ctx context.Context) error {
 	defer cancel()
 	if a.Engine != nil {
 		go a.Engine.Run(ctx)
+		if a.Control {
+			go func() {
+				if err := a.Engine.ServeControl(ctx); err != nil {
+					a.Log.Error("control socket", "err", err)
+				}
+			}()
+		}
 	}
 	backoff := time.Second
 	for {
@@ -189,6 +198,7 @@ func (a *Agent) session(ctx context.Context) (bool, error) {
 				wc()
 				if err != nil {
 					// Resend everything once reconnected.
+					a.Engine.Requeue(rep)
 					a.Engine.Connected()
 					return true, err
 				}

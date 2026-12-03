@@ -14,7 +14,7 @@ RUN go mod download
 COPY . .
 COPY --from=web /web/dist/ ./web/dist/
 ARG VERSION=dev
-ARG PKG_VERSION=0.6.0
+ARG PKG_VERSION=0.7.0
 RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X github.com/mr-mish/linux-mdm/internal/version.Version=${VERSION}" -o /out/ ./cmd/mdm-server ./cmd/mdmctl
 # Agent packages the server hands to devices (install.sh).
 RUN make deb rpm VERSION=${VERSION} PKG_VERSION=${PKG_VERSION} && mkdir -p /out/downloads /out/data && cp dist/packages/* /out/downloads/

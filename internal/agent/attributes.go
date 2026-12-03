@@ -68,7 +68,7 @@ func (e *Engine) attributeItems(ctx context.Context, items []protocol.BundleItem
 	if interval <= 0 {
 		interval = time.Hour
 	}
-	if e.attrs == nil {
+	if e.attrs == nil || e.rerunAttrs.Swap(false) {
 		e.attrs = map[string]attrResult{}
 	}
 	out := map[string]any{}
@@ -111,47 +111,57 @@ func (e *Engine) attributeItems(ctx context.Context, items []protocol.BundleItem
 // bundle.
 func RunScript(dir string) ScriptRunner {
 	return func(ctx context.Context, script string, timeout time.Duration) (string, error) {
-		sdir := filepath.Join(dir, "scripts")
-		if err := os.MkdirAll(sdir, 0o700); err != nil {
-			return "", err
-		}
-		f, err := os.CreateTemp(sdir, "ea-*")
-		if err != nil {
-			return "", err
-		}
-		defer os.Remove(f.Name())
-		if _, err := f.WriteString(script); err != nil {
-			f.Close()
-			return "", err
-		}
-		f.Close()
-		if err := os.Chmod(f.Name(), 0o700); err != nil {
-			return "", err
-		}
-		ctx, cancel := context.WithTimeout(ctx, timeout)
-		defer cancel()
-		// The file is never executed itself: Linux refuses to exec a file
-		// that another process still has open for writing ("text file
-		// busy"), which happens when a concurrent fork inherits the
-		// descriptor. The #! line is read here and its interpreter run
-		// with the file as an argument, as the kernel would.
-		name, args := interpreter(script)
-		cmd := exec.CommandContext(ctx, name, append(args, f.Name())...)
-		cmd.Dir = "/"
-		cmd.Env = []string{"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C.UTF-8", "HOME=/root"}
-		var stdout limitedBuffer
-		cmd.Stdout = &stdout
-		cmd.WaitDelay = time.Second
-		err = cmd.Run()
-		if ctx.Err() != nil {
-			return stdout.String(), fmt.Errorf("timed out after %s", timeout)
-		}
-		var ee *exec.ExitError
-		if errors.As(err, &ee) {
-			return stdout.String(), fmt.Errorf("exit status %d", ee.ExitCode())
-		}
-		return stdout.String(), err
+		return execScript(ctx, dir, script, nil, timeout, false)
 	}
+}
+
+// execScript runs script with args and returns its standard output, or
+// its standard output and error together when combined is set. A non-zero
+// exit is returned as an error naming the status.
+func execScript(ctx context.Context, dir, script string, args []string, timeout time.Duration, combined bool) (string, error) {
+	sdir := filepath.Join(dir, "scripts")
+	if err := os.MkdirAll(sdir, 0o700); err != nil {
+		return "", err
+	}
+	f, err := os.CreateTemp(sdir, "run-*")
+	if err != nil {
+		return "", err
+	}
+	defer os.Remove(f.Name())
+	if _, err := f.WriteString(script); err != nil {
+		f.Close()
+		return "", err
+	}
+	f.Close()
+	if err := os.Chmod(f.Name(), 0o700); err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	// The file is never executed itself: Linux refuses to exec a file
+	// that another process still has open for writing ("text file
+	// busy"), which happens when a concurrent fork inherits the
+	// descriptor. The #! line is read here and its interpreter run with
+	// the file as an argument, as the kernel would.
+	name, iargs := interpreter(script)
+	cmd := exec.CommandContext(ctx, name, append(append(iargs, f.Name()), args...)...)
+	cmd.Dir = "/"
+	cmd.Env = []string{"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C.UTF-8", "HOME=/root"}
+	var out limitedBuffer
+	cmd.Stdout = &out
+	if combined {
+		cmd.Stderr = &out
+	}
+	cmd.WaitDelay = time.Second
+	err = cmd.Run()
+	if ctx.Err() != nil {
+		return out.String(), fmt.Errorf("timed out after %s", timeout)
+	}
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		return out.String(), fmt.Errorf("exit status %d", ee.ExitCode())
+	}
+	return out.String(), err
 }
 
 // interpreter returns the program and arguments that run a script: its #!

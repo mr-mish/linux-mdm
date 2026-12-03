@@ -251,6 +251,7 @@ type DeclarationView struct {
 type DeviceStatusView struct {
 	Device       DeviceView         `json:"device"`
 	Groups       []string           `json:"groups"`
+	Policies     []DevicePolicyView `json:"policies"`
 	Declarations []DeclarationView  `json:"declarations"`
 	Items        []store.StatusItem `json:"items"`
 }
@@ -274,6 +275,7 @@ func (s *Server) handleDeviceStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	view := DeviceStatusView{Device: DeviceView{Device: *d, Online: s.hub.online(d.ID)}, Declarations: decls}
 	view.Groups = s.deviceGroups(ctx, d.ID)
+	view.Policies = s.devicePolicyViews(ctx, d.ID)
 	view.Items, _ = s.cfg.Store.ListStatusItems(ctx, d.ID)
 	if view.Items == nil {
 		view.Items = []store.StatusItem{}

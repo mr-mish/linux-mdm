@@ -56,6 +56,16 @@ server admin (uses MDM_SERVER, MDM_ADMIN_TOKEN, MDM_CA_FILE):
   attribute set DEVICE NAME VALUE                set a text or pop-up attribute on a device
   attribute delete NAME
   inventory fields                               fields smart group criteria can use
+  script list                                    the script library
+  script show NAME
+  script apply -f FILE.yaml                      create or update a script
+  script delete NAME
+  policy list
+  policy show NAME                               what it does and its last runs
+  policy apply -f FILE.yaml                      create or update a policy
+  policy runs [NAME] [--device ID] [--output]    run history with output
+  policy flush NAME [--device ID]                clear run history so it runs again
+  policy delete NAME
   audit list
 `
 
@@ -153,6 +163,40 @@ func main() {
 		fmt.Printf("Deleted attribute %s.\n", args[0])
 	case "inventory fields":
 		inventoryFields()
+	case "script list":
+		scriptList()
+	case "script show":
+		if len(args) != 1 {
+			die("usage: mdmctl script show NAME")
+		}
+		scriptShow(args[0])
+	case "script apply":
+		scriptApply(args)
+	case "script delete":
+		if len(args) != 1 {
+			die("usage: mdmctl script delete NAME")
+		}
+		call("DELETE", "/v1/admin/scripts/"+args[0], nil, nil)
+		fmt.Printf("Deleted script %s.\n", args[0])
+	case "policy list":
+		policyList()
+	case "policy show":
+		if len(args) != 1 {
+			die("usage: mdmctl policy show NAME")
+		}
+		policyShow(args[0])
+	case "policy apply":
+		policyApply(args)
+	case "policy runs":
+		policyRuns(args)
+	case "policy flush":
+		policyFlush(args)
+	case "policy delete":
+		if len(args) != 1 {
+			die("usage: mdmctl policy delete NAME")
+		}
+		call("DELETE", "/v1/admin/policies/"+args[0], nil, nil)
+		fmt.Printf("Deleted policy %s.\n", args[0])
 	default:
 		fmt.Fprint(os.Stderr, usageText)
 		os.Exit(2)

@@ -24,6 +24,7 @@ type Memory struct {
 	now      func() time.Time
 	x        *memState
 	commands map[string]*Command
+	pol      *memPolicies
 }
 
 // NewMemory returns an empty in-memory store.

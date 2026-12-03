@@ -1,0 +1,16 @@
+# Runs the cleanup script once a day at the recurring check-in, on every
+# device except kiosks, then refreshes inventory.
+#   mdmctl policy apply -f examples/policies/nightly-cleanup.yaml
+name: nightly-cleanup
+category: Maintenance
+triggers: [check_in]
+frequency: daily
+scope:
+  targets: [all]
+  exclusions: [group:kiosks]
+scripts:
+  - name: cleanup-tmp
+    priority: after
+    parameters: {4: "7"}
+maintenance:
+  update_inventory: true

@@ -3,6 +3,7 @@
 //	mdm-agent enroll <enrollment-string>   enroll this device
 //	mdm-agent run                          connect and stay connected
 //	mdm-agent status                       show enrollment details
+//	mdm-agent policy [--event NAME]        run policies now
 package main
 
 import (
@@ -29,6 +30,7 @@ commands:
   enroll <enrollment-string>  enroll this device with a server
   run                         connect to the server and stay connected
   status                      show this device's enrollment
+  policy [--event NAME] [-v]  run check-in policies now, or those for a custom event
   version                     print the agent version
 `)
 	os.Exit(2)
@@ -94,6 +96,8 @@ func main() {
 			fmt.Printf("device_id:  %s\ntenant_id:  %s\nserver:     %s\ngateway:    %s\nroot_key:   %s\n",
 				e.DeviceID, e.TenantID, e.ServerURL, e.GatewayURL, signing.KeyID(e.RootPublic))
 		}
+	case "policy":
+		err = runPolicy(ctx, *stateDir, flag.Args()[1:])
 	case "version":
 		fmt.Println(version.Version)
 	default:
@@ -103,4 +107,40 @@ func main() {
 		log.Error(err.Error())
 		os.Exit(1)
 	}
+}
+
+// runPolicy asks the running agent to run policies, like `jamf policy`.
+func runPolicy(ctx context.Context, dir string, args []string) error {
+	fs := flag.NewFlagSet("policy", flag.ExitOnError)
+	event := fs.String("event", "", "run the policies for this custom event instead of the check-in policies")
+	verbose := fs.Bool("v", false, "print each policy's output")
+	_ = fs.Parse(args)
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Hour)
+	defer cancel()
+	resp, err := agent.SendControl(ctx, dir, agent.ControlRequest{Event: *event})
+	if err != nil {
+		return err
+	}
+	if resp.Queued {
+		fmt.Println("Another policy is running; these policies run when it finishes.")
+		return nil
+	}
+	if len(resp.Runs) == 0 {
+		fmt.Println("No policies were due.")
+		return nil
+	}
+	failed := 0
+	for _, r := range resp.Runs {
+		fmt.Printf("%s: %s\n", r.Policy, r.Status)
+		if *verbose || r.Status != "succeeded" {
+			fmt.Println(r.Output)
+		}
+		if r.Status != "succeeded" {
+			failed++
+		}
+	}
+	if failed > 0 {
+		return fmt.Errorf("%d of %d policies failed", failed, len(resp.Runs))
+	}
+	return nil
 }

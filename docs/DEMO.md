@@ -58,6 +58,13 @@ Click the **YAML** tab to show the same profile as a file, and **Download YAML**
 4. Open a profile, assign it to the group, and exclude a static group `kiosks`. Save.
 5. Change one device's department to Sales: it leaves the group within seconds, its page no longer lists the group, and the profile drops off its declarations (settings already applied stay until phase 3 adds removal).
 
+## 4d. Scripts and policies (3 min)
+
+1. `mdmctl script apply -f examples/scripts/set-motd.yaml` and `mdmctl script apply -f examples/scripts/cleanup-tmp.yaml`. Scripts → open `set-motd`: point out the parameter labels ($4 Company name, $5 Support contact) and the OS limit.
+2. `mdmctl policy apply -f examples/policies/onboarding.yaml`. On a freshly enrolled device it runs by itself (Enrollment complete trigger); on the others it runs at the next check-in. Open Policies → onboarding → Logs and expand a run: packages, then the motd script with its output.
+3. `mdmctl policy apply -f examples/policies/browser-reset.yaml`, then on a device: `sudo mdm-agent policy --event reset-browser -v`. The output prints in the terminal and shows on the device page under Run history.
+4. On a device page, Flush onboarding: it runs again at the next check-in. `mdmctl policy flush onboarding` does it for every device.
+
 ## 5. Drift and self-healing (2 min)
 
 On the Ubuntu laptop: `sudo ufw disable`. On the Fedora VM: `sudo systemctl stop firewalld`.

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { setFlash, takeFlash } from '../flash'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api, type Criterion, type Device, type InventoryField } from '../api'
@@ -21,7 +22,7 @@ const fields = ref<InventoryField[]>([])
 const preview = ref<string[] | null>(null)
 const previewError = ref('')
 const error = ref('')
-const notice = ref('')
+const notice = ref(takeFlash())
 const busy = ref(false)
 const loading = ref(true)
 const deleting = ref(false)
@@ -116,6 +117,7 @@ async function save() {
     notice.value = `Saved. ${g.members.length} device${g.members.length === 1 ? ' is' : 's are'} in this group now.`
     if (isNew.value) {
       isNew.value = false
+      setFlash(notice.value)
       router.replace(`/groups/edit/${encodeURIComponent(n)}`)
     }
   } catch (e) {
