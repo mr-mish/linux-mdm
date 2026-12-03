@@ -5,7 +5,7 @@ const props = defineProps<{ state: string; count?: number }>()
 
 const tone: Record<string, string> = {
   applied: 'ok', succeeded: 'ok', online: 'ok',
-  drifted: 'warn', sent: 'info', pending: 'info',
+  drifted: 'warn', conflict: 'warn', sent: 'info', pending: 'info',
   failed: 'bad', revoked: 'bad', retired: 'idle',
   unsupported: 'idle', cancelled: 'idle', offline: 'idle',
 }

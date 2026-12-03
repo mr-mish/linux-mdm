@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { api, ApiError, type Device, type ProfileFile } from '../api'
+import { api, ApiError, type Device, type Group, type ProfileFile } from '../api'
 import { clone, domainInfo, fieldProblem, useCatalog } from '../catalog'
 import { download, pendingImport } from '../importState'
 import DomainCard from '../components/DomainCard.vue'
 import CatalogPicker from '../components/CatalogPicker.vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
+import ScopeList from '../components/ScopeList.vue'
 
 const props = defineProps<{ name?: string }>()
 const router = useRouter()
@@ -26,7 +27,10 @@ const enforcement = ref<'report' | 'remediate'>('report')
 const decls = ref<Decl[]>([])
 const scope = ref<'none' | 'all' | 'some'>('none')
 const picked = ref<string[]>([])
+const excluded = ref<string[]>([])
+const showExclusions = ref(false)
 const devices = ref<Device[]>([])
+const groupList = ref<Group[]>([])
 
 const tab = ref<'form' | 'yaml'>('form')
 const yamlText = ref('')
@@ -52,12 +56,22 @@ function setTargets(t: string[] | undefined) {
   picked.value = t.filter((x) => x !== 'all')
 }
 
+function exclusions(): string[] {
+  return scope.value === 'none' ? [] : excluded.value
+}
+
+function setExclusions(x: string[] | undefined) {
+  excluded.value = x ?? []
+  showExclusions.value = excluded.value.length > 0
+}
+
 function toFile(): ProfileFile {
   return {
     name: name.value.trim(),
     enforcement: enforcement.value,
     declarations: decls.value.map((d) => ({ identifier: d.identifier, domain: d.domain, settings: d.settings })),
     targets: targets(),
+    exclusions: exclusions(),
   }
 }
 
@@ -66,12 +80,15 @@ function load(pf: ProfileFile, open = false) {
   enforcement.value = pf.enforcement === 'remediate' ? 'remediate' : 'report'
   decls.value = pf.declarations.map((d) => ({ domain: d.domain, identifier: d.identifier, settings: (d.settings as Record<string, unknown>) ?? {}, open }))
   if (pf.targets) setTargets(pf.targets)
+  if (pf.targets) setExclusions(pf.exclusions)
 }
 
 onMounted(async () => {
   try {
     await ready
-    devices.value = (await api.devices()).filter((d) => !d.revoked_at)
+    const [ds, gs] = await Promise.all([api.devices(), api.groups()])
+    devices.value = ds.filter((d) => !d.revoked_at)
+    groupList.value = gs
     if (props.name) {
       const p = (await api.profiles()).find((x) => x.name === props.name)
       if (!p) {
@@ -82,6 +99,7 @@ onMounted(async () => {
       enforcement.value = p.enforcement
       decls.value = p.declarations.map((d) => ({ domain: d.payload.domain, identifier: d.identifier, settings: (d.payload.settings as Record<string, unknown>) ?? {}, open: false }))
       setTargets(p.targets)
+      setExclusions(p.exclusions)
     }
     if (pendingImport.value) {
       const { file, filename } = pendingImport.value
@@ -134,7 +152,10 @@ async function applyYAML(): Promise<boolean> {
       return false
     }
     load(pf)
-    if (!pf.assign_to?.length) setTargets([])
+    if (!pf.assign_to?.length) {
+      setTargets([])
+      setExclusions([])
+    }
     yamlDirty.value = false
     return true
   } catch (e) {
@@ -196,7 +217,7 @@ async function save() {
       return
     }
     await api.putProfile(n, enforcement.value, toFile().declarations)
-    await api.assign(n, targets())
+    await api.assign(n, targets(), exclusions())
     notice.value = targets().length ? 'Saved. Assigned devices get the change within seconds.' : 'Saved. Assign it to devices to push it.'
     if (isNew.value) {
       isNew.value = false
@@ -261,16 +282,18 @@ async function remove() {
         <label id="assign-label">Assign to</label>
         <div class="segmented" role="radiogroup" aria-labelledby="assign-label">
           <button type="button" :class="{ active: scope === 'all' }" @click="scope = 'all'">All devices</button>
-          <button type="button" :class="{ active: scope === 'some' }" @click="scope = 'some'">Selected devices</button>
+          <button type="button" :class="{ active: scope === 'some' }" @click="scope = 'some'">Selected groups and devices</button>
           <button type="button" :class="{ active: scope === 'none' }" @click="scope = 'none'">Nobody yet</button>
         </div>
-        <div v-if="scope === 'some'" class="device-pick">
-          <label v-for="d in devices" :key="d.id" class="check">
-            <input v-model="picked" type="checkbox" :value="d.id" />
-            <span>{{ d.hostname }} <span class="muted small">{{ d.os_pretty_name }} · {{ d.arch }}</span></span>
-          </label>
-          <p v-if="!devices.length" class="muted">No enrolled devices yet.</p>
-        </div>
+        <ScopeList v-if="scope === 'some'" v-model="picked" :groups="groupList" :devices="devices" label="Assign to" />
+        <template v-if="scope !== 'none'">
+          <button v-if="!showExclusions" type="button" class="link-button" @click="showExclusions = true">+ Exclude groups or devices</button>
+          <div v-else class="exclusions">
+            <label>Except</label>
+            <p class="help">Excluded devices never get this profile, even when a target includes them.</p>
+            <ScopeList v-model="excluded" :groups="groupList" :devices="devices" label="Exclude" />
+          </div>
+        </template>
       </div>
     </div>
 

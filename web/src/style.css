@@ -207,3 +207,8 @@ fieldset.nested { border: 1px solid var(--border); border-radius: 8px; padding: 
   .row .key { flex-basis: 100%; }
 }
 .domain-card .toggle > span:last-child { min-width: 0; overflow: hidden; }
+button.ghost { border: none; background: none; color: var(--muted); padding: 4px 8px; }
+button.ghost:hover:not(:disabled) { color: var(--bad); background: none; }
+.link-button { border: none; background: none; color: var(--accent); padding: 8px 0 0; font-weight: 500; }
+.link-button:hover:not(:disabled) { background: none; text-decoration: underline; }
+.exclusions { margin-top: 14px; padding-top: 12px; border-top: 1px dashed var(--border); }

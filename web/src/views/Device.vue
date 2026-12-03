@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { api, type Command, type DeviceStatus } from '../api'
+import { api, type Attribute, type Command, type DeviceStatus } from '../api'
 import { usePoll } from '../poll'
 import { ago, show, when } from '../format'
 import StateBadge from '../components/StateBadge.vue'
@@ -9,17 +9,44 @@ import ConfirmDialog from '../components/ConfirmDialog.vue'
 const props = defineProps<{ id: string }>()
 const status = ref<DeviceStatus | null>(null)
 const commands = ref<Command[]>([])
+const attributes = ref<Attribute[]>([])
 
 const { error } = usePoll(async () => {
-  const [s, c] = await Promise.all([api.deviceStatus(props.id), api.commands(props.id)])
+  const [s, c, a] = await Promise.all([api.deviceStatus(props.id), api.commands(props.id), api.attributes()])
   status.value = s
   commands.value = c
+  attributes.value = a
 }, 2000)
+
+// Extension attributes: values come from status items "ea.NAME".
+const attrValue = (name: string) => {
+  const v = status.value?.items.find((i) => i.key === `ea.${name}`)?.value
+  return v === undefined || v === null ? '' : String(v)
+}
+const editing = ref<string | null>(null)
+const draft = ref('')
+const attrError = ref('')
+function edit(a: Attribute) {
+  editing.value = a.name
+  draft.value = attrValue(a.name)
+  attrError.value = ''
+}
+async function saveAttr(name: string) {
+  attrError.value = ''
+  try {
+    await api.setAttributeValue(props.id, name, draft.value)
+    status.value = await api.deviceStatus(props.id)
+    editing.value = null
+  } catch (e) {
+    attrError.value = (e as Error).message
+  }
+}
+const attrUpdated = (name: string) => status.value?.items.find((i) => i.key === `ea.${name}`)?.updated_at
 
 const d = computed(() => status.value?.device)
 const removed = computed(() => !!d.value?.revoked_at)
 const items = computed(() =>
-  [...(status.value?.items ?? [])].sort((a, b) => a.key.localeCompare(b.key)),
+  [...(status.value?.items ?? [])].filter((i) => !i.key.startsWith('ea.')).sort((a, b) => a.key.localeCompare(b.key)),
 )
 const openCommand = computed(() => commands.value.find((c) => c.state === 'pending' || c.state === 'sent'))
 
@@ -93,6 +120,13 @@ useCatalog()
           <dt>Device ID</dt><dd class="mono">{{ d.id }}</dd>
           <dt>Certificate</dt><dd class="mono">{{ d.cert_serial }}</dd>
           <dt>Enrolled</dt><dd>{{ when(d.enrolled_at) }}</dd>
+          <dt>Groups</dt>
+          <dd>
+            <span v-if="status?.groups?.length" class="chips">
+              <RouterLink v-for="g in status.groups" :key="g" :to="`/groups/edit/${encodeURIComponent(g)}`" class="chip">{{ g }}</RouterLink>
+            </span>
+            <span v-else class="muted">None</span>
+          </dd>
         </dl>
       </div>
       <div class="card">
@@ -127,6 +161,33 @@ useCatalog()
             <td class="muted">{{ x.reason }}</td>
           </tr>
           <tr v-if="!status?.declarations.length"><td colspan="6" class="empty">No profiles are assigned to this device.</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div v-if="attributes.length" class="card table-wrap">
+      <h2>Extension attributes</h2>
+      <div v-if="attrError" class="error">{{ attrError }}</div>
+      <table>
+        <thead><tr><th>Attribute</th><th>Value</th><th>Updated</th><th /></tr></thead>
+        <tbody>
+          <tr v-for="a in attributes" :key="a.name">
+            <td><strong>{{ a.name }}</strong><div class="muted small">{{ a.input_type === 'script' ? 'Reported by script' : 'Set by an admin' }}{{ a.enabled ? '' : ' · disabled' }}</div></td>
+            <td style="overflow-wrap: anywhere">
+              <form v-if="editing === a.name" class="row" style="margin: 0" @submit.prevent="saveAttr(a.name)">
+                <select v-if="a.input_type === 'popup'" v-model="draft" :aria-label="a.name">
+                  <option value="">(no value)</option>
+                  <option v-for="c in a.choices" :key="c" :value="c">{{ c }}</option>
+                </select>
+                <input v-else v-model="draft" :aria-label="a.name" />
+                <button class="primary">Save</button>
+                <button type="button" @click="editing = null">Cancel</button>
+              </form>
+              <template v-else>{{ attrValue(a.name) || '—' }}</template>
+            </td>
+            <td class="muted">{{ attrUpdated(a.name) ? ago(attrUpdated(a.name)) : '' }}</td>
+            <td><button v-if="a.input_type !== 'script' && editing !== a.name && !removed" type="button" @click="edit(a)">Edit</button></td>
+          </tr>
         </tbody>
       </table>
     </div>
