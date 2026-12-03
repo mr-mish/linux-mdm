@@ -39,6 +39,11 @@ services:
       - serverdata:/data
       - ./keys/server:/keys:ro
 
+# The volumes have fixed names, so the data stays the same whichever folder
+# or project name (-p, COMPOSE_PROJECT_NAME) Compose is run with. These are
+# the names Compose gave them by default (project "deploy").
 volumes:
   pgdata:
+    name: deploy_pgdata
   serverdata:
+    name: deploy_serverdata

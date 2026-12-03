@@ -57,6 +57,11 @@ func HashToken(token string) []byte {
 // Store is the persistence interface used by the server.
 type Store interface {
 	EnsureTenant(ctx context.Context, id, name string) error
+	// InstallID returns the installation ID recorded in the store, or ""
+	// for a store that has never been claimed by a server.
+	InstallID(ctx context.Context) (string, error)
+	// SetInstallID records the installation ID if none is recorded yet.
+	SetInstallID(ctx context.Context, id string) error
 
 	CreateEnrollmentToken(ctx context.Context, tenantID string, tokenHash []byte, label string, expiresAt time.Time) error
 	// EnrollDevice atomically consumes the token and creates the device.

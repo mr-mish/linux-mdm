@@ -41,6 +41,7 @@ func main() {
 	downloadsDir := flag.String("downloads-dir", env("MDM_DOWNLOADS_DIR", ""), "directory of agent .deb/.rpm packages served to devices for install.sh, e.g. dist/packages (MDM_DOWNLOADS_DIR)")
 	debug := flag.Bool("debug", os.Getenv("MDM_DEBUG") != "", "debug logging (MDM_DEBUG)")
 	showVersion := flag.Bool("version", false, "print version and exit")
+	allowEmpty := flag.Bool("allow-empty-store", os.Getenv("MDM_ALLOW_EMPTY_STORE") != "", "start even if the database or data directory is new while the other one is not (MDM_ALLOW_EMPTY_STORE)")
 	checkIn := flag.Duration("check-in", envDur("MDM_CHECK_IN", 15*time.Minute), "how often devices run recurring check-in policies: 5m, 15m, 30m or 60m (MDM_CHECK_IN)")
 	flag.Parse()
 	switch *checkIn {
@@ -59,13 +60,13 @@ func main() {
 		level = slog.LevelDebug
 	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
-	if err := run(log, *listen, *publicURL, *dbURL, *dataDir, *keysDir, *adminToken, *extraHosts, *downloadsDir, *checkIn); err != nil {
+	if err := run(log, *listen, *publicURL, *dbURL, *dataDir, *keysDir, *adminToken, *extraHosts, *downloadsDir, *checkIn, *allowEmpty); err != nil {
 		log.Error("server failed", "err", err)
 		os.Exit(1)
 	}
 }
 
-func run(log *slog.Logger, listen, publicURL, dbURL, dataDir, keysDir, adminToken, extraHosts, downloadsDir string, checkIn time.Duration) error {
+func run(log *slog.Logger, listen, publicURL, dbURL, dataDir, keysDir, adminToken, extraHosts, downloadsDir string, checkIn time.Duration, allowEmpty bool) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -79,14 +80,6 @@ func run(log *slog.Logger, listen, publicURL, dbURL, dataDir, keysDir, adminToke
 		}
 		return fmt.Errorf("load keys from %s (create them with `mdmctl keys init`): %w", keysDir, err)
 	}
-	ca, err := pki.LoadOrCreateCA(dataDir)
-	if err != nil {
-		if errors.Is(err, fs.ErrPermission) {
-			return fmt.Errorf("device CA in %s: %w (the directory must be writable by uid %d)", dataDir, err, os.Getuid())
-		}
-		return fmt.Errorf("device CA: %w", err)
-	}
-
 	var st store.Store
 	var notifier server.Notifier
 	if dbURL == "" {
@@ -103,6 +96,25 @@ func run(log *slog.Logger, listen, publicURL, dbURL, dataDir, keysDir, adminToke
 	defer st.Close()
 	if err := st.EnsureTenant(ctx, k.Root.TenantID, k.Root.TenantID); err != nil {
 		return err
+	}
+	// Check the database and data directory belong together before the
+	// device CA is created, so a new, empty volume after an upgrade stops
+	// the server instead of silently replacing the fleet.
+	if dbURL != "" {
+		id, err := store.CheckInstall(ctx, st, k.Root.TenantID, dataDir, allowEmpty)
+		if err != nil {
+			return err
+		}
+		devices, _ := st.ListDevices(ctx, k.Root.TenantID)
+		profiles, _ := st.ListProfiles(ctx, k.Root.TenantID)
+		log.Info("store", "install_id", id, "devices", len(devices), "profiles", len(profiles))
+	}
+	ca, err := pki.LoadOrCreateCA(dataDir)
+	if err != nil {
+		if errors.Is(err, fs.ErrPermission) {
+			return fmt.Errorf("device CA in %s: %w (the directory must be writable by uid %d)", dataDir, err, os.Getuid())
+		}
+		return fmt.Errorf("device CA: %w", err)
 	}
 
 	var hosts []string

@@ -81,6 +81,20 @@ func (p *Postgres) migrate(ctx context.Context) error {
 
 func (p *Postgres) Close() { p.Pool.Close() }
 
+func (p *Postgres) InstallID(ctx context.Context) (string, error) {
+	var id string
+	err := p.Pool.QueryRow(ctx, `SELECT value FROM server_meta WHERE key = 'install_id'`).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return id, err
+}
+
+func (p *Postgres) SetInstallID(ctx context.Context, id string) error {
+	_, err := p.Pool.Exec(ctx, `INSERT INTO server_meta (key, value) VALUES ('install_id', $1) ON CONFLICT (key) DO NOTHING`, id)
+	return err
+}
+
 func (p *Postgres) EnsureTenant(ctx context.Context, id, name string) error {
 	_, err := p.Pool.Exec(ctx, `INSERT INTO tenants (id, name) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING`, id, name)
 	return err
