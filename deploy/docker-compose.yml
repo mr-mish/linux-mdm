@@ -2,7 +2,10 @@
 #
 #   1. mdmctl keys init --out deploy/keys          (once; keeps root key in deploy/keys/root)
 #   2. sudo chown -R 65532:65532 deploy/keys/server (the server runs as uid 65532 and must read its keys)
-#   3. MDM_PUBLIC_HOST=<public IP, LAN IP or DNS name> MDM_ADMIN_TOKEN=<long random> docker compose -f deploy/docker-compose.yml up -d --build
+#   3. Put the settings in deploy/.env (kept out of git, reused on every upgrade):
+#        MDM_PUBLIC_HOST=<public IP, LAN IP or DNS name devices use>
+#        MDM_ADMIN_TOKEN=<long random string>
+#   4. docker compose -f deploy/docker-compose.yml up -d --build
 #
 # Only deploy/keys/server is mounted into the container; the root key stays on the host.
 services:
@@ -30,7 +33,7 @@ services:
     ports:
       - "8443:8443"
     environment:
-      MDM_PUBLIC_URL: https://${MDM_PUBLIC_HOST:-localhost}:8443
+      MDM_PUBLIC_URL: https://${MDM_PUBLIC_HOST:?set MDM_PUBLIC_HOST to the IP or DNS name devices use to reach this server}:8443
       MDM_DATABASE_URL: postgres://mdm:mdm@postgres:5432/mdm?sslmode=disable
       MDM_ADMIN_TOKEN: ${MDM_ADMIN_TOKEN:?set MDM_ADMIN_TOKEN to a long random string}
       MDM_DATA_DIR: /data
