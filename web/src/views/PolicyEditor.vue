@@ -2,10 +2,11 @@
 import { setFlash, takeFlash } from '../flash'
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { api, ApiError, type Device, type Frequency, type Group, type PolicyRequest, type PolicyRun, type Script, type Trigger } from '../api'
+import { api, ApiError, type Device, type Frequency, type Group, type PolicyRequest, type PolicyRun, type Script, type SelfService, type Trigger } from '../api'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
 import ScopeList from '../components/ScopeList.vue'
 import RunLog from '../components/RunLog.vue'
+import SelfServiceFields from '../components/SelfServiceFields.vue'
 import { argName, frequencyNames, frequencyOrder, triggerHelp, triggerNames, triggerOrder } from '../policy'
 
 const props = defineProps<{ name?: string }>()
@@ -33,6 +34,7 @@ const deleteFiles = ref('')
 const killProcs = ref('')
 const updateInventory = ref(false)
 
+const selfService = ref<SelfService | undefined>()
 const retryOn = ref<'' | 'check_in' | 'trigger'>('')
 const retryAttempts = ref(3)
 const days = ref<string[]>([])
@@ -104,6 +106,7 @@ onMounted(async () => {
       deleteFiles.value = (p.spec.files?.delete_files ?? []).join('\n')
       killProcs.value = (p.spec.files?.kill_processes ?? []).join('\n')
       updateInventory.value = !!p.spec.maintenance?.update_inventory
+      selfService.value = p.self_service
       retryOn.value = p.retry?.on ?? ''
       retryAttempts.value = p.retry?.attempts ?? 3
       const l = p.limits ?? {}
@@ -167,6 +170,7 @@ function request(): PolicyRequest {
     }),
     files: files.command || files.delete_files.length || files.kill_processes.length ? files : undefined,
     maintenance: updateInventory.value ? { update_inventory: true } : undefined,
+    self_service: selfService.value,
     retry: retryOn.value && frequency.value !== 'ongoing' ? { on: retryOn.value, attempts: Number(retryAttempts.value) } : undefined,
     limits: {
       days: days.value.length ? dayNames.map(([d]) => d).filter((d) => days.value.includes(d)) : undefined,
@@ -249,7 +253,7 @@ async function flush() {
       <h1 style="margin-top: 4px">{{ isNew ? 'New policy' : name }}<span v-if="version" class="muted small" style="font-weight: 400"> v{{ version }}</span></h1>
     </div>
     <div class="actions">
-      <button class="primary" :disabled="busy || loading || !name.trim() || !triggers.length" @click="save">{{ busy ? 'Saving…' : 'Save' }}</button>
+      <button class="primary" :disabled="busy || loading || !name.trim() || (!triggers.length && !selfService)" @click="save">{{ busy ? 'Saving…' : 'Save' }}</button>
     </div>
   </div>
   <div v-if="error" class="error" role="alert">{{ error }}</div>
@@ -283,7 +287,8 @@ async function flush() {
             <input id="pevent" v-model="customEvent" placeholder="e.g. reset-browser" autocomplete="off" />
             <p class="help">Run it on a device with <code>sudo mdm-agent policy --event {{ customEvent.trim() || 'NAME' }}</code>.</p>
           </div>
-          <p v-if="!triggers.length" class="help" style="color: var(--bad)">Choose at least one trigger.</p>
+          <p v-if="!triggers.length && !selfService" class="help" style="color: var(--bad)">Choose at least one trigger, or offer the policy in Self Service.</p>
+          <p v-else-if="!triggers.length" class="help">No trigger: it runs only when a user runs it from Self Service.</p>
         </fieldset>
         <div class="field">
           <label for="pfreq">Execution frequency</label>
@@ -336,6 +341,8 @@ async function flush() {
         </template>
       </div>
     </div>
+
+    <SelfServiceFields v-model="selfService" kind="policy" :fallback-name="name" />
 
     <div class="card">
       <div class="row" style="justify-content: space-between">

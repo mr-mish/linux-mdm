@@ -2,13 +2,14 @@
 import { setFlash, takeFlash } from '../flash'
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { api, ApiError, type Device, type Group, type ProfileFile } from '../api'
+import { api, ApiError, type Device, type Group, type ProfileFile, type SelfService } from '../api'
 import { clone, domainInfo, fieldProblem, useCatalog } from '../catalog'
 import { download, pendingImport } from '../importState'
 import DomainCard from '../components/DomainCard.vue'
 import CatalogPicker from '../components/CatalogPicker.vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
 import ScopeList from '../components/ScopeList.vue'
+import SelfServiceFields from '../components/SelfServiceFields.vue'
 
 const props = defineProps<{ name?: string }>()
 const router = useRouter()
@@ -32,6 +33,7 @@ const excluded = ref<string[]>([])
 const showExclusions = ref(false)
 const devices = ref<Device[]>([])
 const groupList = ref<Group[]>([])
+const selfService = ref<SelfService | undefined>()
 
 const tab = ref<'form' | 'yaml'>('form')
 const yamlText = ref('')
@@ -73,6 +75,7 @@ function toFile(): ProfileFile {
     declarations: decls.value.map((d) => ({ identifier: d.identifier, domain: d.domain, settings: d.settings })),
     targets: targets(),
     exclusions: exclusions(),
+    self_service: selfService.value,
   }
 }
 
@@ -82,6 +85,7 @@ function load(pf: ProfileFile, open = false) {
   decls.value = pf.declarations.map((d) => ({ domain: d.domain, identifier: d.identifier, settings: (d.settings as Record<string, unknown>) ?? {}, open }))
   if (pf.targets) setTargets(pf.targets)
   if (pf.targets) setExclusions(pf.exclusions)
+  selfService.value = pf.self_service
 }
 
 onMounted(async () => {
@@ -101,6 +105,7 @@ onMounted(async () => {
       decls.value = p.declarations.map((d) => ({ domain: d.payload.domain, identifier: d.identifier, settings: (d.payload.settings as Record<string, unknown>) ?? {}, open: false }))
       setTargets(p.targets)
       setExclusions(p.exclusions)
+      selfService.value = p.self_service
     }
     if (pendingImport.value) {
       const { file, filename } = pendingImport.value
@@ -217,7 +222,7 @@ async function save() {
       error.value = `A profile called ${n} already exists. Pick another name, or open that profile to change it.`
       return
     }
-    await api.putProfile(n, enforcement.value, toFile().declarations)
+    await api.putProfile(n, enforcement.value, toFile().declarations, selfService.value)
     await api.assign(n, targets(), exclusions())
     notice.value = targets().length ? 'Saved. Assigned devices get the change within seconds.' : 'Saved. Assign it to devices to push it.'
     if (isNew.value) {
@@ -298,6 +303,7 @@ async function remove() {
         </template>
       </div>
     </div>
+    <SelfServiceFields v-model="selfService" kind="profile" :fallback-name="name" />
 
     <div class="tabs" role="tablist">
       <button role="tab" :aria-selected="tab === 'form'" :class="{ active: tab === 'form' }" @click="switchTab('form')">Restrictions ({{ decls.length }})</button>

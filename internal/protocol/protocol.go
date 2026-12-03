@@ -146,6 +146,24 @@ type BundleItem struct {
 type Bundle struct {
 	Manifest declaration.Manifest `json:"manifest"`
 	Items    []BundleItem         `json:"items"`
+	// SelfService lists the profiles the device's users may install or
+	// remove in Self Service.
+	SelfService []SelfServiceProfile `json:"self_service,omitempty"`
+}
+
+// SelfServiceProfile is a profile offered in Self Service.
+type SelfServiceProfile struct {
+	Profile string `json:"profile"`
+	SelfService
+	Installed bool `json:"installed,omitempty"`
+}
+
+// SelfServiceRequest is a user's choice in Self Service: install or
+// remove a profile.
+type SelfServiceRequest struct {
+	Profile string `json:"profile"`
+	Install bool   `json:"install"`
+	User    string `json:"user,omitempty"`
 }
 
 // Declaration states reported by the agent.
@@ -172,6 +190,8 @@ type StatusReport struct {
 	Items        map[string]json.RawMessage `json:"items,omitempty"`
 	// PolicyRuns are policy runs finished since the last report.
 	PolicyRuns []PolicyRun `json:"policy_runs,omitempty"`
+	// SelfService are profile installs and removals users asked for.
+	SelfService []SelfServiceRequest `json:"self_service,omitempty"`
 }
 
 // Remote action messages.
@@ -242,6 +262,9 @@ const (
 	TriggerNetwork    = "network"    // network addresses changed
 	TriggerEnrollment = "enrollment" // the policy first reaches a newly enrolled device
 	TriggerCustom     = "custom"     // `mdm-agent policy --event NAME`
+	// TriggerSelfService is a user running the policy in Self Service. It
+	// is not chosen as a trigger: offering a policy in Self Service is.
+	TriggerSelfService = "self_service"
 )
 
 // Policy execution frequencies.
@@ -268,6 +291,17 @@ const (
 	RetryCheckIn = "check_in" // at the next recurring check-in
 	RetryTrigger = "trigger"  // the next time one of the policy's triggers fires
 )
+
+// SelfService offers a policy or profile to the device's users in Self
+// Service.
+type SelfService struct {
+	// Name is shown instead of the policy or profile name.
+	Name        string `json:"name,omitempty" yaml:"name"`
+	Description string `json:"description,omitempty" yaml:"description"`
+	Category    string `json:"category,omitempty" yaml:"category"`
+	// Button is the label of the run or install button.
+	Button string `json:"button,omitempty" yaml:"button"`
+}
 
 // PolicyRetry tries a failed policy again. Without it, a failed run counts
 // as a run for the policy's frequency, as a successful one does.
@@ -314,8 +348,9 @@ type PolicyDeclaration struct {
 	// (once_per_user).
 	DoneUsers []string `json:"done_users,omitempty"`
 
-	Retry  *PolicyRetry  `json:"retry,omitempty"`
-	Limits *PolicyLimits `json:"limits,omitempty"`
+	Retry       *PolicyRetry  `json:"retry,omitempty"`
+	Limits      *PolicyLimits `json:"limits,omitempty"`
+	SelfService *SelfService  `json:"self_service,omitempty"`
 
 	Packages    []PolicyPackages `json:"packages,omitempty"`
 	Scripts     []PolicyScript   `json:"scripts,omitempty"`

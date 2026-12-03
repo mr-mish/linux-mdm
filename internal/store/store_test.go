@@ -7,6 +7,8 @@ import (
 	"os"
 	"testing"
 	"time"
+
+	"github.com/mr-mish/linux-mdm/internal/protocol"
 )
 
 // testStore runs the same behaviour checks against every backend.
@@ -94,6 +96,7 @@ func TestMemory(t *testing.T) {
 	testGroups(t, NewMemory())
 	testPolicies(t, NewMemory())
 	testCommands(t, NewMemory())
+	testSelfService(t, NewMemory())
 }
 
 func TestPostgres(t *testing.T) {
@@ -118,6 +121,7 @@ func TestPostgres(t *testing.T) {
 	testGroups(t, p)
 	testPolicies(t, p)
 	testCommands(t, p)
+	testSelfService(t, p)
 
 	// The install ID is set once and then kept.
 	p.Pool.Exec(ctx, `DELETE FROM server_meta`)
@@ -133,5 +137,45 @@ func TestPostgres(t *testing.T) {
 	// The audit log is append-only.
 	if _, err := p.Pool.Exec(ctx, `DELETE FROM audit_log`); err == nil {
 		t.Fatal("audit log delete succeeded")
+	}
+}
+
+func testSelfService(t *testing.T, s Store) {
+	ctx := context.Background()
+	tenant := fmt.Sprintf("ss-%d", time.Now().UnixNano())
+	s.EnsureTenant(ctx, tenant, "SS")
+	if err := s.SetSelfServiceProfile(ctx, tenant, "missing", &protocol.SelfService{}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("offer a missing profile: %v", err)
+	}
+	if err := s.PutProfile(ctx, tenant, &Profile{Name: "dark", Enforcement: EnforceRemediate}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetSelfServiceProfile(ctx, tenant, "dark", &protocol.SelfService{Name: "Dark theme"}); err != nil {
+		t.Fatal(err)
+	}
+	if m, err := s.SelfServiceProfiles(ctx, tenant); err != nil || m["dark"].Name != "Dark theme" || len(m) != 1 {
+		t.Fatalf("offers: %+v %v", m, err)
+	}
+	tok := HashToken(tenant + "-ss")
+	s.CreateEnrollmentToken(ctx, tenant, tok, "", time.Now().Add(time.Hour))
+	d := &Device{ID: tenant + "-dev", CertSerial: "ss"}
+	if err := s.EnrollDevice(ctx, tok, d); err != nil {
+		t.Fatal(err)
+	}
+	s.SetSelfServiceInstall(ctx, tenant, d.ID, "dark", "ann", true)
+	s.SetSelfServiceInstall(ctx, tenant, d.ID, "dark", "bob", true) // first install wins
+	if m, err := s.SelfServiceInstalls(ctx, tenant, d.ID); err != nil || m["dark"].User != "ann" || m["dark"].InstalledAt.IsZero() {
+		t.Fatalf("installs: %+v %v", m, err)
+	}
+	s.SetSelfServiceInstall(ctx, tenant, d.ID, "dark", "", false)
+	if m, _ := s.SelfServiceInstalls(ctx, tenant, d.ID); len(m) != 0 {
+		t.Fatalf("not removed: %+v", m)
+	}
+	// Deleting the profile stops offering it.
+	if err := s.DeleteProfile(ctx, tenant, "dark"); err != nil {
+		t.Fatal(err)
+	}
+	if m, _ := s.SelfServiceProfiles(ctx, tenant); len(m) != 0 {
+		t.Fatalf("offer outlived its profile: %+v", m)
 	}
 }

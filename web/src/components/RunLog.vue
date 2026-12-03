@@ -2,7 +2,7 @@
 import { ref } from 'vue'
 import type { PolicyRun } from '../api'
 import { ago, when } from '../format'
-import { triggerNames } from '../policy'
+import { runTriggerName } from '../policy'
 import StateBadge from './StateBadge.vue'
 
 // RunLog lists policy runs, newest first, with their output on demand.
@@ -33,7 +33,7 @@ const cols = 5 + (props.showDevice ? 1 : 0) + (props.showPolicy ? 1 : 0)
         <tr>
           <td v-if="showPolicy"><RouterLink :to="`/policies/edit/${encodeURIComponent(r.policy)}`">{{ r.policy }}</RouterLink> <span class="muted small">v{{ r.version }}</span></td>
           <td v-if="showDevice"><RouterLink :to="`/devices/${encodeURIComponent(r.device_id)}`">{{ deviceName ? deviceName(r.device_id) : r.device_id }}</RouterLink></td>
-          <td>{{ triggerNames[r.trigger] ?? r.trigger }}</td>
+          <td>{{ runTriggerName(r.trigger) }}</td>
           <td>{{ r.user || '—' }}</td>
           <td><StateBadge :state="r.status" /></td>
           <td :title="when(r.started_at)">{{ ago(r.finished_at) }} <span class="muted small">· {{ took(r) }}</span></td>

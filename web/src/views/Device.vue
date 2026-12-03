@@ -237,6 +237,21 @@ useCatalog()
       <RunLog :runs="runs" show-policy />
     </div>
 
+    <div v-if="status?.self_service?.length" class="card table-wrap">
+      <h2>Self Service profiles</h2>
+      <p class="muted small" style="margin-top: 0">Optional profiles this device's users can install themselves.</p>
+      <table>
+        <thead><tr><th>Profile</th><th>Shown as</th><th>State</th></tr></thead>
+        <tbody>
+          <tr v-for="o in status.self_service" :key="o.profile">
+            <td><RouterLink :to="`/profiles/edit/${encodeURIComponent(o.profile)}`"><strong>{{ o.profile }}</strong></RouterLink></td>
+            <td>{{ o.name || o.profile }}</td>
+            <td><span class="badge" :class="{ ok: o.installed }">{{ o.installed ? 'Installed' : 'Not installed' }}</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
     <div class="card table-wrap">
       <h2>Inventory</h2>
       <table>

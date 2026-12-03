@@ -71,7 +71,7 @@ function open(p: Profile) {
       <thead><tr><th>Name</th><th>Mode</th><th>Restrictions</th><th>Assigned to</th><th>Updated</th></tr></thead>
       <tbody>
         <tr v-for="p in profiles" :key="p.name" class="clickable" tabindex="0" @click="open(p)" @keydown.enter="open(p)">
-          <td><strong>{{ p.name }}</strong></td>
+          <td><strong>{{ p.name }}</strong> <span v-if="p.self_service" class="badge" title="Devices get it when their user installs it">Self Service</span></td>
           <td><span class="badge" :class="p.enforcement === 'remediate' ? 'info' : 'idle'">{{ p.enforcement === 'remediate' ? 'Enforce' : 'Report only' }}</span></td>
           <td>{{ p.declarations.map((d) => domainTitle(d.payload.domain)).join(', ') }}</td>
           <td>{{ targetLabel(p) }}</td>

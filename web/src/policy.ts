@@ -35,5 +35,9 @@ export const frequencyOrder = Object.keys(frequencyNames) as Frequency[]
 export const argName = (n: number) => (n > 9 ? '${' + n + '}' : '$' + n)
 
 export function triggerList(ts: Trigger[], event?: string): string {
+  if (!ts.length) return 'Self Service only'
   return ts.map((t) => (t === 'custom' && event ? `event "${event}"` : triggerNames[t] ?? t)).join(', ')
 }
+
+// runTriggerName names what started a run, including Self Service.
+export const runTriggerName = (t: string): string => (t === 'self_service' ? 'Self Service' : ((triggerNames as Record<string, string>)[t] ?? t))

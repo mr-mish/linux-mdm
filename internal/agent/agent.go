@@ -40,6 +40,9 @@ type Agent struct {
 	Lock func(context.Context) error
 	// Control serves the local control socket (`mdm-agent policy`).
 	Control bool
+	// SelfServiceSocket is where users reach Self Service; empty turns it
+	// off.
+	SelfServiceSocket string
 
 	idMu sync.RWMutex // guards ID.TLSCert, replaced by re-enrollment
 }
@@ -76,6 +79,13 @@ func (a *Agent) Run(ctx context.Context) error {
 			go func() {
 				if err := a.Engine.ServeControl(ctx); err != nil {
 					a.Log.Error("control socket", "err", err)
+				}
+			}()
+		}
+		if a.SelfServiceSocket != "" {
+			go func() {
+				if err := a.Engine.ServeSelfService(ctx, a.SelfServiceSocket); err != nil {
+					a.Log.Error("self service socket", "err", err)
 				}
 			}()
 		}

@@ -117,6 +117,7 @@ func (m *Memory) DeleteProfile(_ context.Context, tenantID, name string) error {
 		return ErrNotFound
 	}
 	delete(m.x.profiles, key)
+	delete(m.ss().profiles, key)
 	return nil
 }
 

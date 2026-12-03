@@ -16,6 +16,7 @@ import (
 
 	"github.com/mr-mish/linux-mdm/internal/catalog"
 	"github.com/mr-mish/linux-mdm/internal/plugins/registry"
+	"github.com/mr-mish/linux-mdm/internal/protocol"
 	"github.com/mr-mish/linux-mdm/internal/store"
 )
 
@@ -32,6 +33,8 @@ type ProfileFile struct {
 	// IDs ("all" and groups stay).
 	Targets    []string `yaml:"-" json:"targets,omitempty"`
 	Exclusions []string `yaml:"-" json:"exclusions,omitempty"`
+	// SelfService offers the profile in Self Service.
+	SelfService *protocol.SelfService `yaml:"-" json:"self_service,omitempty"`
 }
 
 type fileDeclaration struct {
@@ -41,11 +44,12 @@ type fileDeclaration struct {
 }
 
 type fileDoc struct {
-	Name         string            `yaml:"name"`
-	Enforcement  string            `yaml:"enforcement"`
-	AssignTo     yaml.Node         `yaml:"assign_to"`
-	Exclude      yaml.Node         `yaml:"exclude"`
-	Declarations []fileDeclaration `yaml:"declarations"`
+	Name         string                `yaml:"name"`
+	Enforcement  string                `yaml:"enforcement"`
+	AssignTo     yaml.Node             `yaml:"assign_to"`
+	Exclude      yaml.Node             `yaml:"exclude"`
+	SelfService  *protocol.SelfService `yaml:"self_service"`
+	Declarations []fileDeclaration     `yaml:"declarations"`
 }
 
 // ParseProfileYAML reads a profile file and checks every declaration
@@ -64,7 +68,10 @@ func ParseProfileYAML(b []byte, validate func(string, json.RawMessage) error) (*
 	if err := dec.Decode(&doc); err != nil {
 		return nil, fmt.Errorf("%v", strings.TrimPrefix(err.Error(), "yaml: "))
 	}
-	pf := &ProfileFile{Name: doc.Name, Enforcement: doc.Enforcement}
+	pf := &ProfileFile{Name: doc.Name, Enforcement: doc.Enforcement, SelfService: doc.SelfService}
+	if err := validateSelfService(pf.SelfService); err != nil {
+		return nil, err
+	}
 	if pf.Name == "" {
 		return nil, errors.New("name is required")
 	}
@@ -235,6 +242,24 @@ func RenderProfileYAML(pf *ProfileFile) ([]byte, error) {
 	if len(pf.Exclude) > 0 {
 		xn, _ := value(toAny(pf.Exclude), nil)
 		doc.Content = append(doc.Content, scalar("exclude"), xn)
+	}
+	if ss := pf.SelfService; ss != nil {
+		n := &yaml.Node{Kind: yaml.MappingNode}
+		for _, kv := range [][2]string{{"name", ss.Name}, {"description", ss.Description}, {"category", ss.Category}, {"button", ss.Button}} {
+			if kv[1] != "" {
+				v := scalar(kv[1])
+				if strings.Contains(kv[1], "\n") {
+					v.Style = yaml.LiteralStyle
+				}
+				n.Content = append(n.Content, scalar(kv[0]), v)
+			}
+		}
+		if len(n.Content) == 0 {
+			n.Style = yaml.FlowStyle
+		}
+		k := scalar("self_service")
+		k.HeadComment = "Offered in Self Service: devices in scope get it when their user installs it."
+		doc.Content = append(doc.Content, k, n)
 	}
 	decls := &yaml.Node{Kind: yaml.SequenceNode}
 	for _, d := range pf.Declarations {
@@ -407,7 +432,8 @@ func (s *Server) handleExportYAML(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "not_found", "profile not found")
 		return
 	}
-	pf := ProfileFile{Name: p.Name, Enforcement: p.Enforcement, AssignTo: s.hostnames(r.Context(), p.Targets), Exclude: s.hostnames(r.Context(), p.Exclusions)}
+	ss, _ := s.cfg.Store.SelfServiceProfiles(r.Context(), s.cfg.TenantID)
+	pf := ProfileFile{Name: p.Name, Enforcement: p.Enforcement, AssignTo: s.hostnames(r.Context(), p.Targets), Exclude: s.hostnames(r.Context(), p.Exclusions), SelfService: selfServiceOf(ss, p.Name)}
 	for _, d := range p.Declarations {
 		var payload struct {
 			Domain   string          `json:"domain"`

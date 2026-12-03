@@ -295,24 +295,40 @@ func (e *Engine) firePolicies(ctx context.Context, trigger, event, user string, 
 		user = e.ConsoleUser()
 	}
 	var runs []protocol.PolicyRun
+	selfService := trigger == protocol.TriggerSelfService
 	for _, p := range e.policies() {
 		if trigger == protocol.TriggerCustom && p.CustomEvent != event {
 			continue
 		}
+		if selfService && (p.SelfService == nil || p.Name != event) {
+			continue
+		}
 		en := l.entry(&p)
 		retryNow := trigger == protocol.TriggerCheckIn && retrying(&p, en) && p.Retry.On == protocol.RetryCheckIn
-		if !slices.Contains(p.Triggers, trigger) && !retryNow {
+		if !selfService && !slices.Contains(p.Triggers, trigger) && !retryNow {
 			continue
 		}
 		if only != nil && !only(&p, en) {
 			continue
 		}
 		now := time.Now()
-		if ok, why := due(&p, en, user, now); !ok {
+		limits := p.Limits
+		if selfService {
+			// The user asked for it: frequency, days, hours and network
+			// don't apply, the policy's dates do.
+			if limits != nil {
+				limits = &protocol.PolicyLimits{ActiveFrom: limits.ActiveFrom, ActiveUntil: limits.ActiveUntil}
+			}
+		} else if ok, why := due(&p, en, user, now); !ok {
 			e.Log.Debug("policy not due", "policy", p.Name, "trigger", trigger, "reason", why)
 			continue
 		}
-		if ok, why := allowed(p.Limits, now, e.Network); !ok {
+		if ok, why := allowed(limits, now, e.Network); !ok {
+			if selfService {
+				runs = append(runs, protocol.PolicyRun{Policy: p.Name, Version: p.version, Trigger: trigger, User: user, Status: protocol.RunFailed,
+					Output: "Not run: " + why + "\n", StartedAt: now.Unix(), FinishedAt: now.Unix()})
+				continue
+			}
 			e.Log.Info("policy not run: outside its limits", "policy", p.Name, "trigger", trigger, "reason", why)
 			continue
 		}

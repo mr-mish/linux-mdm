@@ -67,6 +67,7 @@ type Engine struct {
 	EnrolledAt time.Time
 
 	pol        policyState
+	ss         selfServiceState
 	rerunAttrs atomic.Bool
 
 	mu        sync.Mutex
@@ -445,6 +446,7 @@ func mergeReports(old, nw *protocol.StatusReport) *protocol.StatusReport {
 		old.Items[k] = v
 	}
 	old.PolicyRuns = append(old.PolicyRuns, nw.PolicyRuns...)
+	old.SelfService = append(old.SelfService, nw.SelfService...)
 	return old
 }
 
