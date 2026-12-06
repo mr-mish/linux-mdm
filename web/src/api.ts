@@ -23,6 +23,82 @@ export interface Device {
   agent_outdated?: boolean
   // Outdated, but too old to update itself: rerun install.sh once.
   agent_manual_update?: boolean
+  // The user the device is assigned to.
+  user?: DeviceOwner | null
+}
+
+export interface DeviceOwner {
+  id: string
+  user_name: string
+  display_name: string
+  email: string
+  active: boolean
+}
+
+export type Role = '' | 'viewer' | 'operator' | 'admin'
+
+// Who is signed in.
+export interface Principal {
+  name: string
+  user_id?: string
+  role: Role
+  owner: boolean
+}
+
+export interface User {
+  id: string
+  user_name: string
+  external_id?: string
+  given_name: string
+  family_name: string
+  display_name: string
+  email: string
+  department: string
+  title: string
+  active: boolean
+  // The role given to the user directly.
+  role: Role
+  source: 'local' | 'scim'
+  created_at: string
+  updated_at: string
+  groups: string[]
+  // The role the user signs in with, counting their groups.
+  effective_role: Role
+  has_password: boolean
+  devices: string[]
+}
+
+export interface UserRequest {
+  user_name: string
+  given_name: string
+  family_name: string
+  display_name: string
+  email: string
+  department: string
+  title: string
+  active: boolean
+  role: Role
+  password?: string
+}
+
+export interface UserGroup {
+  id: string
+  display_name: string
+  external_id?: string
+  role: Role
+  source: 'local' | 'scim'
+  members: string[]
+  member_names: string[]
+  created_at: string
+  updated_at: string
+}
+
+export interface ScimToken {
+  id: string
+  kind: string
+  label: string
+  created_at: string
+  last_used_at?: string | null
 }
 
 export interface DeclarationView {
@@ -387,7 +463,29 @@ async function text(method: string, path: string, body?: unknown): Promise<strin
 }
 
 export const api = {
-  check: (token: string) => call<Device[]>('GET', '/v1/admin/devices', undefined, token),
+  check: (token: string) => call<Principal>('GET', '/v1/admin/me', undefined, token),
+  login: (user_name: string, password: string) =>
+    call<{ token: string; expires_at: string; principal: Principal }>('POST', '/v1/auth/login', { user_name, password }, null),
+  logout: () => call<void>('POST', '/v1/auth/logout'),
+  me: () => call<Principal>('GET', '/v1/admin/me'),
+  changePassword: (current: string, next: string) => call<void>('PUT', '/v1/admin/me/password', { current, new: next }),
+  users: () => call<User[]>('GET', '/v1/admin/users'),
+  user: (id: string) => call<User>('GET', `/v1/admin/users/${encodeURIComponent(id)}`),
+  createUser: (u: UserRequest) => call<User>('POST', '/v1/admin/users', u),
+  updateUser: (id: string, u: UserRequest) => call<User>('PUT', `/v1/admin/users/${encodeURIComponent(id)}`, u),
+  deleteUser: (id: string) => call<void>('DELETE', `/v1/admin/users/${encodeURIComponent(id)}`),
+  setUserPassword: (id: string, password: string) =>
+    call<void>('PUT', `/v1/admin/users/${encodeURIComponent(id)}/password`, { password }),
+  userGroups: () => call<UserGroup[]>('GET', '/v1/admin/user-groups'),
+  createUserGroup: (g: { display_name: string; role: Role; members: string[] }) => call<UserGroup>('POST', '/v1/admin/user-groups', g),
+  updateUserGroup: (id: string, g: { display_name: string; role: Role; members: string[] }) =>
+    call<UserGroup>('PUT', `/v1/admin/user-groups/${encodeURIComponent(id)}`, g),
+  deleteUserGroup: (id: string) => call<void>('DELETE', `/v1/admin/user-groups/${encodeURIComponent(id)}`),
+  scim: () => call<{ base_url: string; tokens: ScimToken[] }>('GET', '/v1/admin/scim'),
+  createScimToken: (label: string) =>
+    call<ScimToken & { token: string; base_url: string }>('POST', '/v1/admin/scim/tokens', { label }),
+  deleteScimToken: (id: string) => call<void>('DELETE', `/v1/admin/scim/tokens/${encodeURIComponent(id)}`),
+  setDeviceUser: (id: string, user_id: string) => call<void>('PUT', `/v1/admin/devices/${encodeURIComponent(id)}/user`, { user_id }),
   devices: () => call<Device[]>('GET', '/v1/admin/devices'),
   deviceStatus: (id: string) => call<DeviceStatus>('GET', `/v1/admin/devices/${encodeURIComponent(id)}/status`),
   commands: (id: string) => call<Command[]>('GET', `/v1/admin/devices/${encodeURIComponent(id)}/commands`),

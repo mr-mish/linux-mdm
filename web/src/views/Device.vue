@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { api, type Attribute, type Command, type DeviceStatus, type PolicyRun } from '../api'
+import { api, type Attribute, type Command, type DeviceStatus, type PolicyRun, type User } from '../api'
+import { canEdit } from '../session'
 import { usePoll } from '../poll'
 import { ago, show, when } from '../format'
 import StateBadge from '../components/StateBadge.vue'
@@ -64,6 +65,32 @@ async function saveAttr(name: string) {
   }
 }
 const attrUpdated = (name: string) => status.value?.items.find((i) => i.key === `ea.${name}`)?.updated_at
+
+// The device's user (owner). Smart groups can use their fields (user.*).
+const users = ref<User[]>([])
+const assigning = ref(false)
+const assignTo = ref('')
+async function startAssign() {
+  try {
+    users.value = await api.users()
+    assignTo.value = status.value?.device.user?.id ?? ''
+    assigning.value = true
+  } catch (e) {
+    actionError.value = (e as Error).message
+  }
+}
+async function assign() {
+  busy.value = true
+  try {
+    await api.setDeviceUser(props.id, assignTo.value)
+    status.value = await api.deviceStatus(props.id)
+    assigning.value = false
+  } catch (e) {
+    actionError.value = (e as Error).message
+  } finally {
+    busy.value = false
+  }
+}
 
 const d = computed(() => status.value?.device)
 const removed = computed(() => !!d.value?.revoked_at)
@@ -137,6 +164,23 @@ useCatalog()
         <h2>Device</h2>
         <dl class="facts">
           <dt>Status</dt><dd>{{ d.online ? 'Online' : `Offline, last seen ${ago(d.last_seen_at)}` }}</dd>
+          <dt>User</dt>
+          <dd>
+            <template v-if="!assigning">
+              <RouterLink v-if="d.user" :to="`/users/${d.user.id}`">{{ d.user.display_name || d.user.user_name }}</RouterLink>
+              <span v-else class="muted">Not assigned</span>
+              <span v-if="d.user && !d.user.active" class="badge idle" style="margin-left: 6px">Inactive</span>
+              <button v-if="canEdit" class="link-button" style="margin-left: 8px; padding: 0" @click="startAssign">{{ d.user ? 'Change' : 'Assign' }}</button>
+            </template>
+            <span v-else class="row" style="margin: 0">
+              <select v-model="assignTo" aria-label="Assign to user">
+                <option value="">Nobody</option>
+                <option v-for="u in users" :key="u.id" :value="u.id">{{ u.user_name }}{{ u.display_name ? ` (${u.display_name})` : '' }}</option>
+              </select>
+              <button class="primary" :disabled="busy" @click="assign">Save</button>
+              <button @click="assigning = false">Cancel</button>
+            </span>
+          </dd>
           <dt>OS</dt><dd>{{ d.os_pretty_name }}</dd>
           <dt>Kernel</dt><dd class="mono">{{ d.kernel || '—' }}</dd>
           <dt>Architecture</dt><dd>{{ d.arch }}</dd>

@@ -286,8 +286,10 @@ func TestSCIMProvisioning(t *testing.T) {
 
 	// The device owner's fields feed smart groups.
 	ctx := context.Background()
-	h := store.HashToken("users-dev")
-	e.st.CreateEnrollmentToken(ctx, tenantOf(t, e), h, "", time.Now().Add(time.Hour))
+	h := store.HashToken(tenantOf(t, e) + "-users-dev")
+	if err := e.st.CreateEnrollmentToken(ctx, tenantOf(t, e), h, "", time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
 	d := &store.Device{ID: "dev-owned-" + jane.ID[:8], Hostname: "jane-laptop", CertSerial: "1"}
 	if err := e.st.EnrollDevice(ctx, h, d); err != nil {
 		t.Fatal(err)

@@ -53,7 +53,8 @@ bin/mdmctl devices action dev_... lock --wait     # or reenroll, retire
 bin/mdmctl devices revoke dev_...
 bin/mdmctl audit list
 
-# 6. Or open the console: https://<server>:8443/ and sign in with MDM_ADMIN_TOKEN.
+# 6. Or open the console: https://<server>:8443/ and sign in with MDM_ADMIN_TOKEN
+#    (then add users with roles; see docs/USERS.md).
 ```
 
 The server certificate comes from the server's own CA (`data/ca.crt`), so a browser warns until you import that CA or accept the warning once.
@@ -101,7 +102,11 @@ Every run reports its status and output (up to 64 KB). `mdmctl policy runs NAME 
 
 ## Console
 
-`mdm-server` serves the admin console at `/`. It shows the fleet with live online state and per-device compliance, each device's declarations, inventory and action history, lets you build profiles from the restriction catalog with forms, or edit, upload and download them as YAML (the same format `mdmctl profile apply` reads), assign them to groups and devices with exclusions (changes push within seconds), build static and smart groups with a live preview of matching devices, define extension attributes and set their values per device, keep a script library, build policies with triggers, frequency, scope and payloads and read their run logs on the policy and device pages, enroll new devices and read the audit log. It signs in with the admin token and keeps it only for the browser tab.
+`mdm-server` serves the admin console at `/`. It shows the fleet with live online state and per-device compliance, each device's declarations, inventory and action history, lets you build profiles from the restriction catalog with forms, or edit, upload and download them as YAML (the same format `mdmctl profile apply` reads), assign them to groups and devices with exclusions (changes push within seconds), build static and smart groups with a live preview of matching devices, define extension attributes and set their values per device, keep a script library, build policies with triggers, frequency, scope and payloads and read their run logs on the policy and device pages, enroll new devices, manage users and read the audit log.
+
+## Users and Okta SCIM
+
+Console users sign in with a user name and password and get a role: viewer (read-only), operator (devices, profiles, policies, actions) or admin (also users, SCIM and settings), directly or through a user group. The admin token stays as the owner login. Okta (or any SCIM 2.0 client) can provision users and groups at `/scim/v2`; map an Okta group to a role once and its members get it. Devices can be assigned to a user, and smart groups can use the owner's fields (`user.department`, `user.groups`, ...). See [docs/USERS.md](docs/USERS.md).
 
 For console development: `cd web && npm ci && MDM_SERVER=https://localhost:8443 npm run dev` proxies the API to a running server.
 
@@ -168,6 +173,6 @@ docs/           fleet setup guide and demo script
 
 ## Not in the demo yet
 
-Deliberately deferred until after the 31 December demo: KMS/HSM for the signing key, Postgres row-level security (all tables are already tenant-scoped), activation predicates (assignment is server-side for now), agent self-update, staged rollouts, the scale-test harness, and USB/Snap/Flatpak/browser policies.
+Deliberately deferred until after the 31 December demo: KMS/HSM for the signing key, Postgres row-level security (all tables are already tenant-scoped), activation predicates (assignment is server-side for now), agent self-update, staged rollouts, the scale-test harness, USB/Snap/Flatpak/browser policies, and console sign-in with Okta (OIDC SSO; SCIM provisioning is in).
 
 See the design spec for the full picture.
