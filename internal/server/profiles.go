@@ -149,7 +149,7 @@ func (s *Server) handlePutProfile(w http.ResponseWriter, r *http.Request) {
 	for _, d := range p.Declarations {
 		versions[d.Identifier] = d.Version
 	}
-	s.audit(r.Context(), "admin", "profile.updated", name, map[string]any{"enforcement": p.Enforcement, "versions": versions})
+	s.audit(r.Context(), actor(r.Context()), "profile.updated", name, map[string]any{"enforcement": p.Enforcement, "versions": versions})
 	s.changed(r.Context())
 	writeJSON(w, http.StatusOK, p)
 }
@@ -188,7 +188,7 @@ func (s *Server) handleDeleteProfile(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "not_found", "profile not found")
 		return
 	}
-	s.audit(r.Context(), "admin", "profile.deleted", name, nil)
+	s.audit(r.Context(), actor(r.Context()), "profile.deleted", name, nil)
 	s.changed(r.Context())
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -228,7 +228,7 @@ func (s *Server) handleAssign(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "internal", "assign failed")
 		return
 	}
-	s.audit(r.Context(), "admin", "profile.assigned", name, map[string]any{"targets": req.Targets, "exclusions": req.Exclusions})
+	s.audit(r.Context(), actor(r.Context()), "profile.assigned", name, map[string]any{"targets": req.Targets, "exclusions": req.Exclusions})
 	s.changed(r.Context())
 	cur, _ = s.cfg.Store.GetProfile(r.Context(), s.cfg.TenantID, name)
 	writeJSON(w, http.StatusOK, cur)
@@ -274,6 +274,9 @@ func (s *Server) handleDeviceStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view := DeviceStatusView{Device: s.deviceView(d, s.agentRelease().Version), Declarations: decls}
+	if ix, err := s.loadUsers(r.Context()); err == nil {
+		view.Device.User = ix.ownerOf(d.ID)
+	}
 	view.Groups = s.deviceGroups(ctx, d.ID)
 	view.Policies = s.devicePolicyViews(ctx, d.ID)
 	view.Items, _ = s.cfg.Store.ListStatusItems(ctx, d.ID)

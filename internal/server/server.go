@@ -86,6 +86,8 @@ type Server struct {
 	tlsCfg   *tls.Config
 	// groupMu serialises smart group re-evaluation.
 	groupMu sync.Mutex
+	// logins throttles failed console sign-ins.
+	logins loginLimiter
 }
 
 // New validates the config and builds a server.
@@ -185,6 +187,26 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /ca.crt", s.handleCACert)
 	m.HandleFunc("GET /install.sh", s.handleInstallScript)
 	m.HandleFunc("GET /downloads/{name}", s.handleDownload)
+	m.HandleFunc("POST /v1/auth/login", s.handleLogin)
+	m.HandleFunc("POST /v1/auth/logout", s.handleLogout)
+	m.HandleFunc("GET /v1/admin/me", s.admin(s.handleMe))
+	m.HandleFunc("PUT /v1/admin/me/password", s.require(store.RoleViewer, s.handleChangeOwnPassword))
+	m.HandleFunc("GET /v1/admin/users", s.admin(s.handleListUsers))
+	m.HandleFunc("POST /v1/admin/users", s.require(store.RoleAdmin, s.handleCreateUser))
+	m.HandleFunc("GET /v1/admin/users/{id}", s.admin(s.handleGetUser))
+	m.HandleFunc("PUT /v1/admin/users/{id}", s.require(store.RoleAdmin, s.handleUpdateUser))
+	m.HandleFunc("DELETE /v1/admin/users/{id}", s.require(store.RoleAdmin, s.handleDeleteUser))
+	m.HandleFunc("PUT /v1/admin/users/{id}/password", s.require(store.RoleAdmin, s.handleSetUserPassword))
+	m.HandleFunc("GET /v1/admin/user-groups", s.admin(s.handleListUserGroups))
+	m.HandleFunc("POST /v1/admin/user-groups", s.require(store.RoleAdmin, s.handleCreateUserGroup))
+	m.HandleFunc("GET /v1/admin/user-groups/{id}", s.admin(s.handleGetUserGroup))
+	m.HandleFunc("PUT /v1/admin/user-groups/{id}", s.require(store.RoleAdmin, s.handleUpdateUserGroup))
+	m.HandleFunc("DELETE /v1/admin/user-groups/{id}", s.require(store.RoleAdmin, s.handleDeleteUserGroup))
+	m.HandleFunc("GET /v1/admin/scim", s.require(store.RoleAdmin, s.handleSCIMInfo))
+	m.HandleFunc("POST /v1/admin/scim/tokens", s.require(store.RoleAdmin, s.handleCreateSCIMToken))
+	m.HandleFunc("DELETE /v1/admin/scim/tokens/{id}", s.require(store.RoleAdmin, s.handleDeleteSCIMToken))
+	m.HandleFunc("PUT /v1/admin/devices/{id}/user", s.admin(s.handleSetDeviceUser))
+	s.scimRoutes(m)
 	m.HandleFunc("POST /v1/admin/enrollment-tokens", s.admin(s.handleCreateToken))
 	m.HandleFunc("GET /v1/admin/devices", s.admin(s.handleListDevices))
 	m.HandleFunc("GET /v1/admin/devices/{id}", s.admin(s.handleGetDevice))
@@ -193,11 +215,11 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /v1/admin/devices/{id}/actions", s.admin(s.handleCreateAction))
 	m.HandleFunc("GET /v1/admin/devices/{id}/commands", s.admin(s.handleListCommands))
 	m.HandleFunc("GET /v1/admin/versions", s.admin(s.handleVersions))
-	m.HandleFunc("PUT /v1/admin/settings/agent-updates", s.admin(s.handlePutUpdateSettings))
+	m.HandleFunc("PUT /v1/admin/settings/agent-updates", s.require(store.RoleAdmin, s.handlePutUpdateSettings))
 	m.HandleFunc("POST /v1/admin/agent-updates", s.admin(s.handleUpdateAgents))
 	m.HandleFunc("GET /v1/admin/catalog", s.admin(s.handleCatalog))
-	m.HandleFunc("POST /v1/admin/profiles/yaml/parse", s.admin(s.handleParseYAML))
-	m.HandleFunc("POST /v1/admin/profiles/yaml/render", s.admin(s.handleRenderYAML))
+	m.HandleFunc("POST /v1/admin/profiles/yaml/parse", s.require(store.RoleViewer, s.handleParseYAML))
+	m.HandleFunc("POST /v1/admin/profiles/yaml/render", s.require(store.RoleViewer, s.handleRenderYAML))
 	m.HandleFunc("GET /v1/admin/profiles/{name}/yaml", s.admin(s.handleExportYAML))
 	m.HandleFunc("GET /v1/admin/profiles", s.admin(s.handleListProfiles))
 	m.HandleFunc("GET /v1/admin/profiles/{name}", s.admin(s.handleGetProfile))
@@ -206,7 +228,7 @@ func (s *Server) routes() {
 	m.HandleFunc("PUT /v1/admin/profiles/{name}/assignments", s.admin(s.handleAssign))
 	m.HandleFunc("GET /v1/admin/audit", s.admin(s.handleAudit))
 	m.HandleFunc("GET /v1/admin/groups", s.admin(s.handleListGroups))
-	m.HandleFunc("POST /v1/admin/groups/preview", s.admin(s.handlePreviewGroup))
+	m.HandleFunc("POST /v1/admin/groups/preview", s.require(store.RoleViewer, s.handlePreviewGroup))
 	m.HandleFunc("GET /v1/admin/groups/{name}", s.admin(s.handleGetGroup))
 	m.HandleFunc("PUT /v1/admin/groups/{name}", s.admin(s.handlePutGroup))
 	m.HandleFunc("DELETE /v1/admin/groups/{name}", s.admin(s.handleDeleteGroup))
@@ -344,18 +366,6 @@ func (s *Server) handleEnroll(w http.ResponseWriter, r *http.Request) {
 
 // --- admin API ---
 
-func (s *Server) admin(h http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		auth := r.Header.Get("Authorization")
-		tok, ok := strings.CutPrefix(auth, "Bearer ")
-		if !ok || !constantTimeEqual(tok, s.cfg.AdminToken) {
-			writeErr(w, http.StatusUnauthorized, "unauthorized", "admin token required")
-			return
-		}
-		h(w, r)
-	}
-}
-
 // CreateTokenRequest is the body of POST /v1/admin/enrollment-tokens.
 type CreateTokenRequest struct {
 	Label    string `json:"label"`
@@ -395,7 +405,7 @@ func (s *Server) handleCreateToken(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "internal", "could not create token")
 		return
 	}
-	s.audit(r.Context(), "admin", "enrollment_token.created", req.Label, map[string]any{"expires_at": expires})
+	s.audit(r.Context(), actor(r.Context()), "enrollment_token.created", req.Label, map[string]any{"expires_at": expires})
 	writeJSON(w, http.StatusCreated, CreateTokenResponse{
 		Enrollment: protocol.EnrollmentInfo{ServerURL: strings.TrimRight(s.cfg.PublicURL, "/"), Token: token, CAFingerprint: s.cfg.CA.Fingerprint()}.Encode(),
 		ExpiresAt:  expires,
@@ -414,6 +424,8 @@ type DeviceView struct {
 	// AgentManualUpdate is set for an outdated agent too old to update
 	// itself; rerunning install.sh on the device updates it.
 	AgentManualUpdate bool `json:"agent_manual_update,omitempty"`
+	// User is the user the device is assigned to.
+	User *DeviceOwner `json:"user,omitempty"`
 }
 
 func (s *Server) deviceView(d *store.Device, agentVer string) DeviceView {
@@ -429,8 +441,12 @@ func (s *Server) handleListDevices(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]DeviceView, 0, len(devs))
 	agentVer := s.agentRelease().Version
+	ix, _ := s.loadUsers(r.Context())
 	for _, d := range devs {
 		v := s.deviceView(&d, agentVer)
+		if ix != nil {
+			v.User = ix.ownerOf(d.ID)
+		}
 		v.Compliance = map[string]int{}
 		if decls, err := s.declarationViews(r.Context(), &d); err == nil {
 			for _, dv := range decls {
@@ -448,7 +464,11 @@ func (s *Server) handleGetDevice(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "not_found", "device not found")
 		return
 	}
-	writeJSON(w, http.StatusOK, s.deviceView(d, s.agentRelease().Version))
+	v := s.deviceView(d, s.agentRelease().Version)
+	if ix, err := s.loadUsers(r.Context()); err == nil {
+		v.User = ix.ownerOf(d.ID)
+	}
+	writeJSON(w, http.StatusOK, v)
 }
 
 func (s *Server) handleRevokeDevice(w http.ResponseWriter, r *http.Request) {
@@ -463,7 +483,7 @@ func (s *Server) handleRevokeDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.hub.disconnect(id)
-	s.audit(r.Context(), "admin", "device.revoked", id, nil)
+	s.audit(r.Context(), actor(r.Context()), "device.revoked", id, nil)
 	w.WriteHeader(http.StatusNoContent)
 }
 
