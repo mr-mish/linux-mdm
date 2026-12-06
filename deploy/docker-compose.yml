@@ -14,7 +14,9 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: mdm
-      POSTGRES_PASSWORD: mdm
+      # MDM_DB_PASSWORD (deploy/.env) only takes effect when the database is
+      # first created; servers made by mdm-control get a random one.
+      POSTGRES_PASSWORD: ${MDM_DB_PASSWORD:-mdm}
       POSTGRES_DB: mdm
     volumes:
       - pgdata:/var/lib/postgresql/data
@@ -34,7 +36,7 @@ services:
       - "8443:8443"
     environment:
       MDM_PUBLIC_URL: https://${MDM_PUBLIC_HOST:?set MDM_PUBLIC_HOST to the IP or DNS name devices use to reach this server}:8443
-      MDM_DATABASE_URL: postgres://mdm:mdm@postgres:5432/mdm?sslmode=disable
+      MDM_DATABASE_URL: postgres://mdm:${MDM_DB_PASSWORD:-mdm}@postgres:5432/mdm?sslmode=disable
       MDM_ADMIN_TOKEN: ${MDM_ADMIN_TOKEN:?set MDM_ADMIN_TOKEN to a long random string}
       MDM_DATA_DIR: /data
       MDM_KEYS_DIR: /keys
