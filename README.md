@@ -2,7 +2,7 @@
 
 Declarative device management for Linux laptops, VMs and Raspberry Pis, in the spirit of Jamf Pro and Apple's Declarative Device Management. Admins describe desired state; each device reconciles itself and reports back.
 
-Status: **all four steps of the demo plan**. Devices enroll, hold a live mTLS WebSocket connection, receive signed profiles the moment an admin changes them, enforce them (also offline), and report per-declaration status and inventory. Admins work from a web console or `mdmctl`, and can lock, re-enroll or retire a device remotely. Devices install from native .deb/.rpm packages with one command. Agents update themselves to the server's version, and `scripts/upgrade-server.sh` upgrades the server with a backup first. See [docs/FLEET.md](docs/FLEET.md) to set up a real fleet, [docs/UPGRADE.md](docs/UPGRADE.md) for upgrades and [docs/DEMO.md](docs/DEMO.md) for the demo script.
+Status: **all four steps of the demo plan**. Devices enroll, hold a live mTLS WebSocket connection, receive signed profiles the moment an admin changes them, enforce them (also offline), and report per-declaration status and inventory. Admins work from a web console or `mdmctl`, and can lock, re-enroll or retire a device remotely. Devices install from native .deb/.rpm packages with one command. Agents update themselves to the server's version, and `scripts/upgrade-server.sh` upgrades the server with a backup first. See [docs/FLEET.md](docs/FLEET.md) to set up a real fleet, [docs/UPGRADE.md](docs/UPGRADE.md) for upgrades, [docs/TENANTS.md](docs/TENANTS.md) to give each customer a dedicated server with `mdm-control`, and [docs/DEMO.md](docs/DEMO.md) for the demo script.
 
 ## Components
 
@@ -145,7 +145,7 @@ CI also builds the packages and runs `scripts/ci-install-test.sh`. That script i
 ## Layout
 
 ```
-cmd/            mdm-server, mdm-agent, mdmctl
+cmd/            mdm-server, mdm-agent, mdmctl, mdm-control (per-customer servers)
 internal/
   agent/        enrollment, connection loop, reconcile engine
   declaration/  declaration model, server tokens, per-declaration version checks

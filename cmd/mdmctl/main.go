@@ -70,6 +70,18 @@ server admin (uses MDM_SERVER, MDM_ADMIN_TOKEN, MDM_CA_FILE):
   policy flush NAME [--device ID]                clear run history so it runs again
   policy delete NAME
   audit list
+
+tenants: a dedicated server per customer (uses MDM_CONTROL_URL, MDM_CONTROL_TOKEN; see docs/TENANTS.md):
+  tenants list
+  tenants create SLUG [--name NAME] [--region fra1] [--size s-1vcpu-2gb] [--ref main] [--wait]
+  tenants show SLUG
+  tenants credentials SLUG                      admin token, CA and address; --env prints MDM_* lines for mdmctl
+  tenants enrollment SLUG [--ttl-hours 24]      a new enrollment string for the tenant's devices
+  tenants upgrade SLUG|--all [--ref REF] [--wait]
+  tenants rotate-key SLUG [--valid-days 90]     new signing key; devices keep working
+  tenants suspend SLUG                          power the server off (data kept)
+  tenants resume SLUG
+  tenants delete SLUG --confirm SLUG [--wait]   final snapshot, then delete the server and its address
 `
 
 func die(format string, a ...any) {
@@ -207,6 +219,10 @@ func main() {
 		call("DELETE", "/v1/admin/policies/"+args[0], nil, nil)
 		fmt.Printf("Deleted policy %s.\n", args[0])
 	default:
+		if cmd == "tenants" {
+			tenantsCmd(sub, args)
+			return
+		}
 		fmt.Fprint(os.Stderr, usageText)
 		os.Exit(2)
 	}

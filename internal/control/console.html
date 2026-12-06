@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Linux MDM · Tenants</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --fg:#1b1f24; --muted:#5b6472; --line:#dde1e6; --accent:#2457d6; --ok:#1f7a3f; --warn:#9a6400; --bad:#b42318; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#111418; --card:#191d23; --fg:#e6e9ee; --muted:#9aa4b2; --line:#2b313a; --accent:#7aa2ff; --ok:#5cc68a; --warn:#e0b050; --bad:#ff7b6b; } }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--fg); }
+  header { display:flex; align-items:center; justify-content:space-between; padding:14px 24px; border-bottom:1px solid var(--line); background:var(--card); }
+  h1 { font-size:16px; margin:0; } h2 { font-size:15px; margin:0 0 12px; }
+  main { max-width:1180px; margin:0 auto; padding:24px; display:grid; gap:20px; }
+  section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:18px; }
+  table { width:100%; border-collapse:collapse; }
+  th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { font-weight:600; color:var(--muted); font-size:12px; text-transform:uppercase; letter-spacing:.03em; }
+  td.actions { white-space:nowrap; }
+  .muted { color:var(--muted); font-size:12px; }
+  .pill { display:inline-block; padding:1px 8px; border-radius:999px; font-size:12px; font-weight:600; border:1px solid currentColor; }
+  .ready { color:var(--ok); } .failed, .deleting { color:var(--bad); } .provisioning, .upgrading { color:var(--accent); } .suspended, .deleted { color:var(--muted); }
+  .err { color:var(--bad); white-space:pre-wrap; font-size:12px; margin-top:4px; max-width:420px; }
+  form { display:flex; flex-wrap:wrap; gap:10px; align-items:end; }
+  label { display:grid; gap:4px; font-size:12px; color:var(--muted); }
+  input { font:inherit; padding:7px 9px; border:1px solid var(--line); border-radius:6px; background:var(--bg); color:var(--fg); min-width:150px; }
+  button { font:inherit; padding:6px 11px; border-radius:6px; border:1px solid var(--line); background:var(--card); color:var(--fg); cursor:pointer; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  button.danger { color:var(--bad); }
+  button:disabled { opacity:.5; cursor:default; }
+  pre { background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:10px; overflow:auto; font-size:12px; white-space:pre-wrap; word-break:break-all; }
+  #msg { min-height:1em; } #msg.bad { color:var(--bad); }
+  .empty { color:var(--muted); padding:16px 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Linux MDM · Tenants</h1>
+  <button id="logout" type="button">Sign out</button>
+</header>
+<main>
+  <section id="login" hidden>
+    <h2>Operator token</h2>
+    <form id="loginForm">
+      <label>Token (MDM_CONTROL_TOKEN)<input id="token" type="password" autocomplete="current-password" required></label>
+      <button class="primary">Sign in</button>
+    </form>
+  </section>
+  <section id="app" hidden>
+    <h2>New customer</h2>
+    <form id="create">
+      <label>Slug<input name="slug" placeholder="acme" pattern="[a-z][a-z0-9-]{1,30}[a-z0-9]" required></label>
+      <label>Name<input name="name" placeholder="Acme Corp"></label>
+      <label>Region<input name="region" placeholder="fra1"></label>
+      <label>Size<input name="size" placeholder="s-1vcpu-2gb"></label>
+      <label>Version (git ref)<input name="ref" placeholder="main"></label>
+      <button class="primary">Create server</button>
+    </form>
+    <p class="muted">Creates a dedicated server for the customer: a reserved IP, a server with a firewall, and the MDM stack with its own keys and admin token. This is billed by the cloud provider.</p>
+    <p id="msg"></p>
+  </section>
+  <section id="list" hidden>
+    <h2>Tenants</h2>
+    <table>
+      <thead><tr><th>Tenant</th><th>Status</th><th>Address</th><th>Version</th><th>Signing key</th><th></th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <div id="detail"></div>
+  </section>
+</main>
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  let token = sessionStorage.getItem("mdmControlToken") || "";
+
+  async function api(method, path, body) {
+    const r = await fetch(path, { method, headers: { "Authorization": "Bearer " + token, "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+    const data = await r.json().catch(() => ({}));
+    if (r.status === 401) { signOut(); throw new Error("Sign in again"); }
+    if (!r.ok) throw new Error(data.error || r.statusText);
+    return data;
+  }
+  function msg(text, bad) { $("msg").textContent = text; $("msg").className = bad ? "bad" : ""; }
+  function el(tag, props, ...kids) {
+    const e = document.createElement(tag);
+    Object.assign(e, props || {});
+    for (const k of kids) e.append(k);
+    return e;
+  }
+  function signOut() { token = ""; sessionStorage.removeItem("mdmControlToken"); show(); }
+  function show() {
+    $("login").hidden = !!token; $("app").hidden = !token; $("list").hidden = !token;
+    if (token) refresh();
+  }
+
+  async function act(label, fn) {
+    try { msg(label + "…"); const out = await fn(); msg(label + ": done"); refresh(); return out; }
+    catch (e) { msg(label + ": " + e.message, true); }
+  }
+
+  async function refresh() {
+    let tenants;
+    try { tenants = await api("GET", "/v1/tenants"); } catch (e) { msg(e.message, true); return; }
+    const rows = $("rows"); rows.replaceChildren();
+    if (!tenants.length) rows.append(el("tr", {}, el("td", { colSpan: 6, className: "empty", textContent: "No tenants yet. Create the first one above." })));
+    for (const t of tenants) {
+      const stat = el("td", {}, el("span", { className: "pill " + t.status, textContent: t.status }));
+      if (t.step && ["provisioning", "upgrading", "deleting"].includes(t.status)) stat.append(el("div", { className: "muted", textContent: t.step }));
+      if (t.error) stat.append(el("div", { className: "err", textContent: t.error }));
+      const key = t.signing_key_expires ? "expires " + new Date(t.signing_key_expires).toLocaleDateString() : "";
+      const actions = el("td", { className: "actions" });
+      const btn = (text, fn, cls) => { const b = el("button", { type: "button", textContent: text, className: cls || "" }); b.onclick = fn; actions.append(b, " "); };
+      const s = t.slug;
+      if (t.status === "ready") {
+        btn("Credentials", () => act("Credentials", async () => detail(await api("GET", `/v1/tenants/${s}/credentials`))));
+        btn("Enrollment", () => act("New enrollment string", async () => detail({ enrollment: (await api("POST", `/v1/tenants/${s}/enrollment`, { ttl_hours: 24 })).enrollment })));
+        btn("Upgrade", () => { const ref = prompt(`Upgrade ${s} to which version (tag, branch or commit)?`, t.ref); if (ref) act("Upgrade " + s, () => api("POST", `/v1/tenants/${s}/upgrade`, { ref })); });
+        btn("Rotate key", () => { if (confirm(`Issue a new signing key for ${s}? Devices keep working.`)) act("Rotate key", () => api("POST", `/v1/tenants/${s}/rotate-key`, {})); });
+        btn("Suspend", () => { if (confirm(`Power off ${s}? Its devices can't reach it until you resume it.`)) act("Suspend " + s, () => api("POST", `/v1/tenants/${s}/suspend`)); });
+      }
+      if (t.status === "suspended") btn("Resume", () => act("Resume " + s, () => api("POST", `/v1/tenants/${s}/resume`)));
+      if (t.status === "failed" && t.ca_fingerprint) btn("Retry upgrade", () => act("Upgrade " + s, () => api("POST", `/v1/tenants/${s}/upgrade`, { ref: t.ref })));
+      if (!["deleted", "deleting", "provisioning", "upgrading"].includes(t.status)) {
+        btn("Delete", () => {
+          const c = prompt(`This takes a final snapshot, then deletes ${s}'s server and address. Type the slug to confirm:`);
+          if (c) act("Delete " + s, () => api("DELETE", `/v1/tenants/${s}?confirm=${encodeURIComponent(c)}`));
+        }, "danger");
+      }
+      rows.append(el("tr", {},
+        el("td", {}, el("strong", { textContent: t.name }), el("div", { className: "muted", textContent: `${t.slug} · ${t.provider} ${t.region} ${t.size}` })),
+        stat,
+        el("td", {}, t.url || ""),
+        el("td", {}, (t.version || "") + (t.ref ? ` (${t.ref})` : "")),
+        el("td", { className: "muted", textContent: key }),
+        actions));
+    }
+    if (tenants.some((t) => ["provisioning", "upgrading", "deleting"].includes(t.status))) setTimeout(refresh, 5000);
+  }
+
+  function detail(obj) {
+    $("detail").replaceChildren(el("h2", { textContent: "Details (shown once here; copy what you need)" }), el("pre", { textContent: JSON.stringify(obj, null, 2) }));
+  }
+
+  $("loginForm").onsubmit = (e) => { e.preventDefault(); token = $("token").value.trim(); sessionStorage.setItem("mdmControlToken", token); show(); };
+  $("logout").onclick = signOut;
+  $("create").onsubmit = (e) => {
+    e.preventDefault();
+    const f = Object.fromEntries(new FormData(e.target));
+    for (const k of Object.keys(f)) if (!f[k]) delete f[k];
+    act("Create " + f.slug, async () => { await api("POST", "/v1/tenants", f); e.target.reset(); });
+  };
+  show();
+})();
+</script>
+</body>
+</html>
