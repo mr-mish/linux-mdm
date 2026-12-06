@@ -159,7 +159,7 @@ function closeEnroll() {
       <tbody>
         <tr v-for="d in active" :key="d.id" class="clickable" @click="router.push(`/devices/${d.id}`)">
           <td><span class="dot" :class="{ on: d.online }" :title="status(d)" /></td>
-          <td><strong>{{ d.hostname }}</strong><div class="muted mono">{{ d.id }}</div></td>
+          <td><strong>{{ d.hostname }}</strong><div class="muted mono">{{ d.id }}</div><div v-if="d.user" class="muted small">{{ d.user.display_name || d.user.user_name }}</div></td>
           <td>{{ d.os_pretty_name }}</td>
           <td>{{ d.arch }}</td>
           <td>

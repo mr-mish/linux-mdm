@@ -140,6 +140,51 @@ type Store interface {
 	// PolicyFlushes returns the last flush per device ("" = every device).
 	PolicyFlushes(ctx context.Context, tenantID, policy string) (map[string]time.Time, error)
 
+	// CreateUser adds a user. It returns ErrConflict if the user name
+	// (compared without case) is taken in the tenant.
+	CreateUser(ctx context.Context, tenantID string, u *User) error
+	// UpdateUser replaces a user's fields, except the password and
+	// CreatedAt. It returns ErrNotFound or ErrConflict.
+	UpdateUser(ctx context.Context, tenantID string, u *User) error
+	GetUser(ctx context.Context, tenantID, id string) (*User, error)
+	// GetUserByName finds a user by user name, without case.
+	GetUserByName(ctx context.Context, tenantID, userName string) (*User, error)
+	ListUsers(ctx context.Context, tenantID string) ([]User, error)
+	// DeleteUser removes a user, their group memberships, sessions and
+	// device assignments.
+	DeleteUser(ctx context.Context, tenantID, id string) error
+	SetUserPassword(ctx context.Context, tenantID, id, hash string) error
+
+	// CreateUserGroup adds a group with its members. It returns
+	// ErrConflict if the display name is taken.
+	CreateUserGroup(ctx context.Context, tenantID string, g *UserGroup) error
+	// UpdateUserGroup replaces a group's name, external ID and role, and
+	// its members unless Members is nil.
+	UpdateUserGroup(ctx context.Context, tenantID string, g *UserGroup) error
+	// ChangeUserGroupMembers adds and removes members in one step. User
+	// IDs that do not exist are ignored.
+	ChangeUserGroupMembers(ctx context.Context, tenantID, id string, add, remove []string) error
+	GetUserGroup(ctx context.Context, tenantID, id string) (*UserGroup, error)
+	ListUserGroups(ctx context.Context, tenantID string) ([]UserGroup, error)
+	DeleteUserGroup(ctx context.Context, tenantID, id string) error
+
+	CreateSession(ctx context.Context, s *Session) error
+	// GetSession returns an unexpired session.
+	GetSession(ctx context.Context, tokenHash []byte, now time.Time) (*Session, error)
+	DeleteSession(ctx context.Context, tokenHash []byte) error
+	DeleteUserSessions(ctx context.Context, tenantID, userID string) error
+
+	CreateAPIToken(ctx context.Context, t *APIToken) error
+	// LookupAPIToken finds a token by hash and records that it was used.
+	LookupAPIToken(ctx context.Context, tokenHash []byte, now time.Time) (*APIToken, error)
+	ListAPITokens(ctx context.Context, tenantID string) ([]APIToken, error)
+	DeleteAPIToken(ctx context.Context, tenantID, id string) error
+
+	// SetDeviceUser assigns a device to a user; an empty userID clears it.
+	SetDeviceUser(ctx context.Context, tenantID, deviceID, userID string) error
+	// DeviceUsers maps device IDs to the user each is assigned to.
+	DeviceUsers(ctx context.Context, tenantID string) (map[string]string, error)
+
 	AppendAudit(ctx context.Context, e AuditEntry) error
 	ListAudit(ctx context.Context, tenantID string, limit int) ([]AuditEntry, error)
 

@@ -63,6 +63,13 @@ var deviceFields = map[string]string{
 	"os.arch":              groups.TypeString,
 	"agent.version":        groups.TypeString,
 	"compliance.issues":    groups.TypeInteger,
+	"user.username":        groups.TypeString,
+	"user.email":           groups.TypeString,
+	"user.full_name":       groups.TypeString,
+	"user.department":      groups.TypeString,
+	"user.title":           groups.TypeString,
+	"user.groups":          groups.TypeString,
+	"user.active":          groups.TypeBool,
 }
 
 // itemText turns a status item's JSON value into text for criteria.
@@ -117,6 +124,9 @@ func (s *Server) inventory(ctx context.Context, d *store.Device) groups.Inventor
 		}
 	}
 	inv["compliance.issues"] = strconv.Itoa(issues)
+	if ix, err := s.loadUsers(ctx); err == nil {
+		ownerInventory(ix, d.ID, inv)
+	}
 	return inv
 }
 
@@ -344,7 +354,7 @@ func (s *Server) handlePutGroup(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "internal", "save failed")
 		return
 	}
-	s.audit(ctx, "admin", "group.updated", name, map[string]any{"smart": g.Smart, "criteria": g.Criteria, "members": g.Members})
+	s.audit(ctx, actor(ctx), "group.updated", name, map[string]any{"smart": g.Smart, "criteria": g.Criteria, "members": g.Members})
 	if g.Smart {
 		s.refreshGroups(ctx, "")
 	}
@@ -368,7 +378,7 @@ func (s *Server) handleDeleteGroup(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "internal", "delete failed")
 		return
 	}
-	s.audit(ctx, "admin", "group.deleted", name, nil)
+	s.audit(ctx, actor(ctx), "group.deleted", name, nil)
 	s.changed(ctx)
 	w.WriteHeader(http.StatusNoContent)
 }

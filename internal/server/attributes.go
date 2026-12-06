@@ -144,7 +144,7 @@ func (s *Server) handlePutAttribute(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "internal", "save failed")
 		return
 	}
-	s.audit(ctx, "admin", "attribute.updated", name, map[string]any{"input_type": a.InputType, "data_type": a.DataType, "enabled": a.Enabled})
+	s.audit(ctx, actor(ctx), "attribute.updated", name, map[string]any{"input_type": a.InputType, "data_type": a.DataType, "enabled": a.Enabled})
 	if err := s.syncAttributeScripts(ctx); err != nil {
 		s.log.Error("sync attribute scripts", "err", err)
 		writeErr(w, http.StatusInternalServerError, "internal", "saved, but could not send the script to devices: "+err.Error())
@@ -183,7 +183,7 @@ func (s *Server) handleDeleteAttribute(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "internal", "delete failed")
 		return
 	}
-	s.audit(ctx, "admin", "attribute.deleted", name, nil)
+	s.audit(ctx, actor(ctx), "attribute.deleted", name, nil)
 	if err := s.syncAttributeScripts(ctx); err != nil {
 		s.log.Error("sync attribute scripts", "err", err)
 	}
@@ -226,7 +226,7 @@ func (s *Server) handleSetAttributeValue(w http.ResponseWriter, r *http.Request)
 		writeErr(w, http.StatusInternalServerError, "internal", "save failed")
 		return
 	}
-	s.audit(ctx, "admin", "attribute.value_set", d.ID, map[string]any{"attribute": a.Name, "value": req.Value})
+	s.audit(ctx, actor(ctx), "attribute.value_set", d.ID, map[string]any{"attribute": a.Name, "value": req.Value})
 	s.refreshGroups(ctx, d.ID)
 	writeJSON(w, http.StatusOK, map[string]string{"key": a.Key(), "value": req.Value})
 }

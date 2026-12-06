@@ -56,7 +56,7 @@ func (s *Server) handleCreateAction(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusConflict, "manual_update", "agent "+d.AgentVersion+" can't update itself (that needs "+firstSelfUpdate+" or later). Run the install command on the device once more; later versions update from here")
 			return
 		}
-		if c, err = s.queueAgentUpdate(ctx, d, rel, "admin", false); err != nil {
+		if c, err = s.queueAgentUpdate(ctx, d, rel, actor(ctx), false); err != nil {
 			writeErr(w, http.StatusInternalServerError, "internal", "could not queue action")
 			return
 		}
@@ -70,7 +70,7 @@ func (s *Server) handleCreateAction(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusInternalServerError, "internal", "could not queue action")
 			return
 		}
-		s.audit(ctx, "admin", "device.action."+req.Action, d.ID, map[string]string{"command": c.ID})
+		s.audit(ctx, actor(ctx), "device.action."+req.Action, d.ID, map[string]string{"command": c.ID})
 	}
 	if conn := s.hub.get(d.ID); conn != nil {
 		s.sendCommand(context.Background(), conn, c)

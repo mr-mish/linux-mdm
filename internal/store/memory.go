@@ -27,6 +27,7 @@ type Memory struct {
 	pol      *memPolicies
 	install  string
 	settings map[string]string
+	u        *memUsers
 }
 
 // NewMemory returns an empty in-memory store.

@@ -14,6 +14,9 @@ import Scripts from './views/Scripts.vue'
 import ScriptEditor from './views/ScriptEditor.vue'
 import Policies from './views/Policies.vue'
 import PolicyEditor from './views/PolicyEditor.vue'
+import Users from './views/Users.vue'
+import UserEditor from './views/UserEditor.vue'
+import Account from './views/Account.vue'
 import './style.css'
 
 const router = createRouter({
@@ -37,6 +40,10 @@ const router = createRouter({
     { path: '/scripts', component: Scripts },
     { path: '/scripts/new', component: ScriptEditor },
     { path: '/scripts/edit/:name', component: ScriptEditor, props: true },
+    { path: '/users', component: Users },
+    { path: '/users/new', component: UserEditor },
+    { path: '/users/:id', component: UserEditor, props: true },
+    { path: '/account', component: Account },
     { path: '/audit', component: Audit },
   ],
 })

@@ -264,7 +264,7 @@ func (s *Server) handlePutUpdateSettings(w http.ResponseWriter, r *http.Request)
 		writeErr(w, http.StatusInternalServerError, "internal", "could not save setting")
 		return
 	}
-	s.audit(r.Context(), "admin", "settings.agent_auto_update."+val, "", nil)
+	s.audit(r.Context(), actor(r.Context()), "settings.agent_auto_update."+val, "", nil)
 	if req.AutoUpdate {
 		// Devices online now would otherwise wait for their next reconnect.
 		s.updateFleet(r.Context(), "server:auto-update", true)
@@ -280,7 +280,7 @@ func (s *Server) handleUpdateAgents(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusConflict, "no_packages", "this server has no agent packages to update to")
 		return
 	}
-	n := s.updateFleet(r.Context(), "admin", false)
+	n := s.updateFleet(r.Context(), actor(r.Context()), false)
 	writeJSON(w, http.StatusAccepted, map[string]any{"queued": n, "version": rel.Version})
 }
 

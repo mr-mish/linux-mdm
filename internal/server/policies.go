@@ -287,7 +287,7 @@ func (s *Server) handlePutScript(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sum := sha256.Sum256([]byte(sc.Body))
-	s.audit(ctx, "admin", "script.updated", name, map[string]any{"sha256": hex.EncodeToString(sum[:]), "os_ids": sc.OSIDs})
+	s.audit(ctx, actor(ctx), "script.updated", name, map[string]any{"sha256": hex.EncodeToString(sum[:]), "os_ids": sc.OSIDs})
 	if len(s.scriptUsers(ctx, name)) > 0 {
 		s.changed(ctx)
 	}
@@ -320,7 +320,7 @@ func (s *Server) handleDeleteScript(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "not_found", "script not found")
 		return
 	}
-	s.audit(ctx, "admin", "script.deleted", name, nil)
+	s.audit(ctx, actor(ctx), "script.deleted", name, nil)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -563,7 +563,7 @@ func (s *Server) handlePutPolicy(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "internal", "save failed")
 		return
 	}
-	s.audit(ctx, "admin", "policy.updated", name, map[string]any{"version": p.Version, "enabled": p.Enabled, "triggers": p.Triggers, "frequency": p.Frequency, "targets": p.Targets, "exclusions": p.Exclusions})
+	s.audit(ctx, actor(ctx), "policy.updated", name, map[string]any{"version": p.Version, "enabled": p.Enabled, "triggers": p.Triggers, "frequency": p.Frequency, "targets": p.Targets, "exclusions": p.Exclusions})
 	s.changed(ctx)
 	res, _ := s.newResolver(ctx)
 	writeJSON(w, http.StatusOK, s.policyView(ctx, p, res))
@@ -583,7 +583,7 @@ func (s *Server) handleDeletePolicy(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "not_found", "policy not found")
 		return
 	}
-	s.audit(ctx, "admin", "policy.deleted", name, nil)
+	s.audit(ctx, actor(ctx), "policy.deleted", name, nil)
 	s.changed(ctx)
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -617,7 +617,7 @@ func (s *Server) handleFlushPolicy(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "internal", "flush failed")
 		return
 	}
-	s.audit(ctx, "admin", "policy.flushed", name, map[string]any{"device": req.Device})
+	s.audit(ctx, actor(ctx), "policy.flushed", name, map[string]any{"device": req.Device})
 	s.changed(ctx)
 	w.WriteHeader(http.StatusNoContent)
 }
