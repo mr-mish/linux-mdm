@@ -57,16 +57,16 @@ type AptRepo struct {
 
 // DnfRepo is one dnf/yum repository.
 type DnfRepo struct {
-	ID         string            `json:"id"`
-	Name       string            `json:"name,omitempty"`
-	BaseURL    string            `json:"baseurl,omitempty"`
-	Metalink   string            `json:"metalink,omitempty"`
-	Mirrorlist string            `json:"mirrorlist,omitempty"`
-	GPGCheck   *bool             `json:"gpgcheck,omitempty"`
-	Key        string            `json:"key,omitempty"`
-	KeyURL     string            `json:"gpgkey_url,omitempty"`
-	Enabled    *bool             `json:"enabled,omitempty"`
-	Options    map[string]any    `json:"options,omitempty"`
+	ID         string         `json:"id"`
+	Name       string         `json:"name,omitempty"`
+	BaseURL    string         `json:"baseurl,omitempty"`
+	Metalink   string         `json:"metalink,omitempty"`
+	Mirrorlist string         `json:"mirrorlist,omitempty"`
+	GPGCheck   *bool          `json:"gpgcheck,omitempty"`
+	Key        string         `json:"key,omitempty"`
+	KeyURL     string         `json:"gpgkey_url,omitempty"`
+	Enabled    *bool          `json:"enabled,omitempty"`
+	Options    map[string]any `json:"options,omitempty"`
 }
 
 // Settings for software.repositories.
