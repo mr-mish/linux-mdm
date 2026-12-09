@@ -18,6 +18,7 @@ Start a new profile in **report** mode: devices show what would change and chang
 | `system.services` | Services | Stop and disable, or mask, named services. Refuses services the device needs to stay reachable (ssh, mdm-agent, NetworkManager, ...). | All with systemd |
 | `packages.required` | Required software | Installs packages. | apt, dnf |
 | `packages.blocked` | Blocked software | Removes packages and removes them again if reinstalled. Refuses packages the device needs. | apt, dnf |
+| `software.repositories` | Package repositories | Adds APT repositories (deb822 files in `/etc/apt/sources.list.d`, `{codename}` becomes each device's release) and dnf `.repo` files, each with its own signing key. Deleting an entry deletes it from every device. `remove` takes away existing repository files by name (`google-chrome.list`, `docker*`); `replace_existing` leaves only the profile's repositories, emptying `sources.list` and taking every other file away. Everything removed or overwritten is kept and comes back when it leaves the profile or the profile is removed. If `apt-get update` or `dnf makecache` rejects the new list, the previous list is put back and the device reports `failed` with apt's or dnf's error. See [`examples/repositories.yaml`](../examples/repositories.yaml). | apt (Ubuntu, Debian, Pi OS), dnf (Fedora, RHEL) |
 | `system.updates` | Automatic updates | Daily security updates, optional restart, optional time. | unattended-upgrades, dnf-automatic |
 | `compliance.encryption` | Disk encryption check | Reports devices whose root file system (and optionally swap) isn't on LUKS. Can't fix it; those devices stay drifted. | All |
 | `security.mac` | SELinux and AppArmor | Requires SELinux enforcing (switches permissive to enforcing) or AppArmor enabled. | Fedora (SELinux), Debian family (AppArmor) |
@@ -25,7 +26,7 @@ Start a new profile in **report** mode: devices show what would change and chang
 
 Each device reports every restriction as `applied`, `drifted`, `failed` or `unsupported`, with a reason. `unsupported` is expected where a device can't do something, for example GNOME restrictions on a headless Pi.
 
-## Agents need 0.5.0
+## Agents need 0.5.0 (package repositories need 0.11.0)
 
 Devices running an older agent report the new restrictions as `unsupported` ("no plugin for ..."). To upgrade a device, run the install command again on it, with the same or any enrollment string from this server. The script installs the newer package, keeps the enrollment and restarts the agent.
 
@@ -33,5 +34,6 @@ Devices running an older agent report the new restrictions as `unsupported` ("no
 
 - **Login lockout with `include_root`** can lock root out of the console. Keep an SSH key or another way in.
 - **Peripherals: SD card readers** must not be blocked on a Raspberry Pi that boots from its SD card.
+- **Package repositories with `replace_existing`** leaves devices with only the profile's repositories. Include the distro's own (for Ubuntu, `http://archive.ubuntu.com/ubuntu` with `signed_by: /usr/share/keyrings/ubuntu-archive-keyring.gpg`), or devices stop getting updates. A device whose family has no repositories in the profile is left alone, so an APT-only profile never empties a Fedora device.
 - **Kernel: disable IP forwarding** breaks Docker and VM hosts.
 - **Password expiry for existing users** expires passwords older than the limit right away. Users are asked to change them at the next login.

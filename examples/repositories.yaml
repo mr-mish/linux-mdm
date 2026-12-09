@@ -1,0 +1,35 @@
+# Package repositories on every device.
+#   mdmctl profile apply -f examples/repositories.yaml
+#
+# Each device uses the list for its own distro family: apt on Ubuntu,
+# Debian and Raspberry Pi OS, dnf on Fedora and RHEL. Removing the profile
+# deletes these repositories and puts back anything it removed.
+name: repositories
+enforcement: remediate
+assign_to: [all]
+declarations:
+  - domain: software.repositories
+    settings:
+      # false: add these repositories and keep the rest.
+      # true: only these repositories are left (include the distro's own!).
+      replace_existing: false
+      apt:
+        - name: company
+          url: https://apt.example.com/ubuntu
+          suites: "{codename}"          # noble, jammy, bookworm, ... per device
+          components: main
+          key: |
+            -----BEGIN PGP PUBLIC KEY BLOCK-----
+            ...paste the repository's public key...
+            -----END PGP PUBLIC KEY BLOCK-----
+      dnf:
+        - id: company
+          name: Company packages
+          baseurl: https://rpm.example.com/fedora/$releasever/$basearch
+          gpgkey_url: https://rpm.example.com/RPM-GPG-KEY-company
+          options:
+            priority: 10
+      # Existing repository files to take away on every device.
+      remove:
+        - google-chrome.list
+        - docker-ce.repo

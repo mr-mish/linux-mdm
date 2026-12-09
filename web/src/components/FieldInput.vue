@@ -76,7 +76,22 @@ function addRow() {
 }
 function removeRow(i: number) {
   const next = rows.value.filter((_, j) => j !== i)
+  openRows.value = new Set()
   set(next.length ? next : undefined)
+}
+// Advanced sub-settings of an entry are folded away until asked for, or
+// while one of them has a value.
+const basicSubs = computed(() => props.field.fields?.filter((f) => !f.advanced) ?? [])
+const advancedSubs = computed(() => props.field.fields?.filter((f) => f.advanced) ?? [])
+const openRows = ref(new Set<number>())
+function rowOpen(i: number) {
+  return openRows.value.has(i) || advancedSubs.value.some((f) => rows.value[i]?.[f.key] !== undefined)
+}
+function toggleRow(i: number) {
+  const next = new Set(openRows.value)
+  if (next.has(i)) next.delete(i)
+  else next.add(i)
+  openRows.value = next
 }
 
 // object
@@ -158,7 +173,13 @@ function setSub(k: string, v: unknown) {
             {{ i + 1 }}
             <button type="button" class="link" :aria-label="`Remove entry ${i + 1} of ${field.label}`" @click="removeRow(i)">Remove</button>
           </legend>
-          <FieldInput v-for="sub in field.fields" :key="sub.key" :field="sub" :id-prefix="`${id}-${i}`" :model-value="row[sub.key]" @update:model-value="(v) => setRow(i, sub.key, v)" />
+          <FieldInput v-for="sub in basicSubs" :key="sub.key" :field="sub" :id-prefix="`${id}-${i}`" :model-value="row[sub.key]" @update:model-value="(v) => setRow(i, sub.key, v)" />
+          <template v-if="advancedSubs.length">
+            <button type="button" class="link small" :aria-expanded="rowOpen(i)" @click="toggleRow(i)">{{ rowOpen(i) ? 'Fewer options' : `More options (${advancedSubs.length})` }}</button>
+            <template v-if="rowOpen(i)">
+              <FieldInput v-for="sub in advancedSubs" :key="sub.key" :field="sub" :id-prefix="`${id}-${i}`" :model-value="row[sub.key]" @update:model-value="(v) => setRow(i, sub.key, v)" />
+            </template>
+          </template>
         </fieldset>
         <button :id="id" type="button" :disabled="field.max !== undefined && rows.length >= field.max" @click="addRow">+ Add</button>
       </div>
