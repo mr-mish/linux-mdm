@@ -22,6 +22,7 @@ import (
 	"github.com/mr-mish/linux-mdm/internal/plugins/packages"
 	"github.com/mr-mish/linux-mdm/internal/plugins/passwords"
 	"github.com/mr-mish/linux-mdm/internal/plugins/peripherals"
+	"github.com/mr-mish/linux-mdm/internal/plugins/repositories"
 	"github.com/mr-mish/linux-mdm/internal/plugins/screenlock"
 	"github.com/mr-mish/linux-mdm/internal/plugins/services"
 	"github.com/mr-mish/linux-mdm/internal/plugins/sshd"
@@ -54,6 +55,7 @@ var Entries = []Entry{
 	{services.Schema, services.Validate, simple(services.New)},
 	{packages.Schema, packages.Validate, simple(packages.New)},
 	{packages.BlockedSchema, packages.ValidateBlocked, simple(packages.NewBlocked)},
+	{repositories.Schema, repositories.Validate, simple(repositories.New)},
 	{updates.Schema, updates.Validate, simple(updates.New)},
 	{compliance.EncryptionSchema, compliance.ValidateEncryption, simple(compliance.NewEncryption)},
 	{compliance.MACSchema, compliance.ValidateMAC, simple(compliance.NewMAC)},
