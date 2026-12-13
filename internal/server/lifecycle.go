@@ -91,6 +91,7 @@ func (s *Server) handleGetLifecycle(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handlePutLifecycle(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	l := s.lifecycle(ctx)
+	wasAuto := l.AutoAssign
 	if !decodeBody(w, r, &l) {
 		return
 	}
@@ -105,6 +106,17 @@ func (s *Server) handlePutLifecycle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(ctx, actor(ctx), "settings.lifecycle", "", l)
+	if l.AutoAssign && !wasAuto {
+		// Devices that already reported a login are assigned now, not
+		// only when their next login arrives.
+		if devs, err := s.cfg.Store.ListDevices(ctx, s.cfg.TenantID); err == nil {
+			for _, d := range devs {
+				if d.Managed() {
+					s.autoAssign(ctx, d.ID)
+				}
+			}
+		}
+	}
 	s.userChanged(ctx)
 	writeJSON(w, http.StatusOK, l)
 }

@@ -378,8 +378,12 @@ func TestLastUserSuggestionAndAutoAssign(t *testing.T) {
 	if v.User != nil || v.SuggestedUser == nil || v.SuggestedUser.ID != gil.ID {
 		t.Fatalf("suggestion: %+v", v)
 	}
-	// With auto_assign on, the next device the user logs in on is theirs.
+	// Turning auto_assign on assigns the devices that already reported a
+	// matching login, and after that the next device the user logs in on.
 	e.admin(t, "PUT", "/v1/admin/settings/lifecycle", map[string]any{"auto_assign": true}, nil)
+	if v := e.device(t, d.id); v.User == nil || v.User.ID != gil.ID {
+		t.Fatalf("assigned when auto_assign was turned on: %+v", v)
+	}
 	h := startDevice(t, ctx, e, e, "hal-pc")
 	v = wait(h.id, func(v server.DeviceView) bool { return v.User != nil })
 	if v.User.ID != gil.ID || v.SuggestedUser != nil {
