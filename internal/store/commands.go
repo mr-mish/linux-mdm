@@ -105,8 +105,19 @@ func (m *Memory) UpdateCommand(_ context.Context, id, state, detail string) erro
 	if !ok {
 		return ErrNotFound
 	}
+	if reopens(c.State, state) {
+		return nil
+	}
 	c.State, c.Detail, c.UpdatedAt = state, detail, m.now()
 	return nil
+}
+
+// reopens reports whether a change would move a finished command back to
+// pending or sent. That happens when the agent's result arrives before the
+// server records that it sent the command; the result must win.
+func reopens(from, to string) bool {
+	open := func(s string) bool { return s == CmdPending || s == CmdSent }
+	return open(to) && !open(from)
 }
 
 func (m *Memory) SetDeviceCert(_ context.Context, id, serial string) error {
@@ -190,6 +201,11 @@ func (p *Postgres) ListCommands(ctx context.Context, deviceID string, openOnly b
 }
 
 func (p *Postgres) UpdateCommand(ctx context.Context, id, state, detail string) error {
+	if state == CmdPending || state == CmdSent {
+		// Never reopen a finished command (see reopens).
+		_, err := p.Pool.Exec(ctx, `UPDATE device_commands SET state = $2, detail = $3, updated_at = now() WHERE id = $1 AND state IN ('pending', 'sent')`, id, state, detail)
+		return err
+	}
 	return p.exec1(ctx, `UPDATE device_commands SET state = $2, detail = $3, updated_at = now() WHERE id = $1`, id, state, detail)
 }
 
