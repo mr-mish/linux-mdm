@@ -18,6 +18,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 
+	"github.com/mr-mish/linux-mdm/internal/pki"
 	"github.com/mr-mish/linux-mdm/internal/protocol"
 )
 
@@ -53,12 +54,10 @@ func (a *Agent) tlsConfig() (*tls.Config, error) {
 	}
 	pool := x509.NewCertPool()
 	pool.AddCert(a.ID.CA)
-	return &tls.Config{
-		MinVersion:   tls.VersionTLS12,
-		RootCAs:      pool,
-		ServerName:   u.Hostname(),
-		Certificates: []tls.Certificate{a.cert()},
-	}, nil
+	cfg := pki.ClientTLS(pool)
+	cfg.ServerName = u.Hostname()
+	cfg.Certificates = []tls.Certificate{a.cert()}
+	return cfg, nil
 }
 
 // Run connects and stays connected until ctx is cancelled, reconnecting
@@ -154,7 +153,7 @@ func (a *Agent) session(ctx context.Context) (bool, error) {
 	}
 	var w protocol.Welcome
 	_ = json.Unmarshal(env.Payload, &w)
-	a.Log.Info("connected to server", "device", w.DeviceID, "gateway", a.ID.GatewayURL)
+	a.Log.Info("connected to server", "device", w.DeviceID, "gateway", a.ID.GatewayURL, "crypto", pki.FIPSState().String())
 	if a.Connected != nil {
 		a.Connected(w)
 	}

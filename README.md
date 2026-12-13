@@ -17,12 +17,13 @@ Status: **all four steps of the demo plan**. Devices enroll, hold a live mTLS We
 - **Device identity:** each device gets its own client certificate from the server's device CA at enrollment. The gateway accepts only that certificate, and only while the device is not revoked.
 - **First contact:** an enrollment string (`mdm1:...`) carries the server URL, a single-use token and the SHA-256 fingerprint of the server CA. The agent refuses to talk to a server whose CA doesn't match.
 - **Declaration signing:** each tenant has an offline **root key** and an online **signing key** certified by the root. Devices pin the root public key at enrollment. Signing keys can be rotated with `mdmctl keys rotate` and devices keep working without re-enrolling. The root private key never goes on the server.
+- **Transport and crypto module:** every connection is TLS 1.3. Agents offer only ML-KEM-1024 key exchanges (SecP384r1MLKEM1024, MLKEM1024), so device traffic is post-quantum; the console also accepts X25519MLKEM768 and classical groups for browsers. Binaries are built with `GOFIPS140=v1.26.0`: they run the FIPS 140-3 validated Go Cryptographic Module v1.26.0 (CMVP certificate #5581) in FIPS mode. Each device's TLS group, cipher and FIPS state show on its console page.
 - **Replay protection:** versions are monotonic per declaration, so staged rollouts that leave devices on different bundle versions don't break it.
 - **v1 promise:** honest-user compliance. A user with sudo can stop the agent or copy its key; v1 reports drift rather than trying to prevent that.
 
 ## Quick start (local)
 
-Requires Go 1.24+, Node 20+ (for the console) and Postgres 16 (or Docker).
+Requires Go 1.27.5+, Node 20+ (for the console) and Postgres 16 (or Docker).
 
 ```sh
 make all        # console + binaries; `make build` skips the console

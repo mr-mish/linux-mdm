@@ -8,9 +8,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/mr-mish/linux-mdm/internal/declaration"
 	"strings"
 	"time"
+
+	"github.com/mr-mish/linux-mdm/internal/declaration"
 )
 
 // Version is the wire protocol version. The agent sends it in Hello and
@@ -65,6 +66,11 @@ type DeviceInfo struct {
 	Arch         string `json:"arch"` // GOARCH, e.g. amd64, arm64
 	AgentVersion string `json:"agent_version"`
 	MachineID    string `json:"machine_id,omitempty"`
+	// FIPSMode reports whether the agent runs the Go Cryptographic Module
+	// in FIPS 140-3 mode, and FIPSModule its version (e.g. v1.26.0).
+	// Agents before 0.12.0 send neither.
+	FIPSMode   bool   `json:"fips_mode,omitempty"`
+	FIPSModule string `json:"fips_module,omitempty"`
 }
 
 // EnrollRequest is POSTed to /v1/enroll.

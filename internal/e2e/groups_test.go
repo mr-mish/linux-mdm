@@ -97,8 +97,13 @@ func TestGroupsScopeAndAttributes(t *testing.T) {
 	waitBundle(t, lab1, 1)
 	waitBundle(t, lab2, 0)
 	waitBundle(t, office, 0)
-	if v, _ := lab1.plugin.get(); v != "lab" {
-		t.Fatalf("lab-1 value %q", v)
+	// The bundle arrives before the plugin has applied it.
+	deadline := time.Now().Add(5 * time.Second)
+	for v, _ := lab1.plugin.get(); v != "lab"; v, _ = lab1.plugin.get() {
+		if time.Now().After(deadline) {
+			t.Fatalf("lab-1 value %q", v)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 	var st server.DeviceStatusView
 	e.admin(t, "GET", "/v1/admin/devices/"+lab2.id+"/status", nil, &st)
@@ -159,7 +164,7 @@ func TestGroupsScopeAndAttributes(t *testing.T) {
 	e.admin(t, "PUT", "/v1/admin/devices/"+lab1.id+"/attributes/team", server.AttributeValueRequest{Value: "qa"}, nil)
 	e.waitMembers(t, "qa", lab1.id, office.id)
 	waitBundle(t, lab1, 1)
-	deadline := time.Now().Add(10 * time.Second)
+	deadline = time.Now().Add(10 * time.Second)
 	for {
 		e.admin(t, "GET", "/v1/admin/devices/"+lab1.id+"/status", nil, &st)
 		states := map[string]string{}

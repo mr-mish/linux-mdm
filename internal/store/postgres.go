@@ -150,11 +150,11 @@ func (p *Postgres) EnrollDevice(ctx context.Context, tokenHash []byte, d *Device
 	return tx.Commit(ctx)
 }
 
-const deviceCols = `id, tenant_id, hostname, os_id, os_version, os_pretty_name, kernel, arch, agent_version, machine_id, cert_serial, enrolled_at, last_seen_at, revoked_at, retired_at`
+const deviceCols = `id, tenant_id, hostname, os_id, os_version, os_pretty_name, kernel, arch, agent_version, machine_id, cert_serial, enrolled_at, last_seen_at, revoked_at, retired_at, crypto`
 
 func scanDevice(row pgx.Row) (*Device, error) {
 	var d Device
-	err := row.Scan(&d.ID, &d.TenantID, &d.Hostname, &d.OSID, &d.OSVersion, &d.OSPretty, &d.Kernel, &d.Arch, &d.AgentVersion, &d.MachineID, &d.CertSerial, &d.EnrolledAt, &d.LastSeenAt, &d.RevokedAt, &d.RetiredAt)
+	err := row.Scan(&d.ID, &d.TenantID, &d.Hostname, &d.OSID, &d.OSVersion, &d.OSPretty, &d.Kernel, &d.Arch, &d.AgentVersion, &d.MachineID, &d.CertSerial, &d.EnrolledAt, &d.LastSeenAt, &d.RevokedAt, &d.RetiredAt, &d.Crypto)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -194,8 +194,8 @@ func (p *Postgres) exec1(ctx context.Context, sql string, args ...any) error {
 }
 
 func (p *Postgres) UpdateDeviceInfo(ctx context.Context, d *Device) error {
-	return p.exec1(ctx, `UPDATE devices SET hostname=$2, os_id=$3, os_version=$4, os_pretty_name=$5, kernel=$6, arch=$7, agent_version=$8, machine_id=$9 WHERE id=$1`,
-		d.ID, d.Hostname, d.OSID, d.OSVersion, d.OSPretty, d.Kernel, d.Arch, d.AgentVersion, d.MachineID)
+	return p.exec1(ctx, `UPDATE devices SET hostname=$2, os_id=$3, os_version=$4, os_pretty_name=$5, kernel=$6, arch=$7, agent_version=$8, machine_id=$9, crypto=$10 WHERE id=$1`,
+		d.ID, d.Hostname, d.OSID, d.OSVersion, d.OSPretty, d.Kernel, d.Arch, d.AgentVersion, d.MachineID, d.Crypto)
 }
 
 func (p *Postgres) TouchDevice(ctx context.Context, id string, at time.Time) error {

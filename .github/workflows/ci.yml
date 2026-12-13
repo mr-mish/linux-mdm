@@ -8,6 +8,11 @@ on:
 permissions:
   contents: read
 
+# Build and test with the FIPS 140-3 validated Go Cryptographic Module, as
+# releases do (see Makefile).
+env:
+  GOFIPS140: v1.26.0
+
 # The repository uses SHA-256 object IDs.
 
 jobs:

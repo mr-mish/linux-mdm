@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
-	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
 	"errors"
@@ -417,7 +416,7 @@ func (m *Manager) adminCall(ctx context.Context, t *Tenant, sec *Secrets, method
 	} else {
 		pool := x509.NewCertPool()
 		pool.AddCert(ca)
-		c = &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool}}}
+		c = &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{TLSClientConfig: pki.AdminTLS(pool)}}
 	}
 	var r io.Reader
 	if body != nil {

@@ -193,6 +193,12 @@ func TestEnrollConnectRevoke(t *testing.T) {
 	if len(devs) != 1 || !devs[0].Online || devs[0].Arch != "arm64" || devs[0].Hostname != "pi-1" {
 		t.Fatalf("devices: %+v", devs)
 	}
+	// The gateway records how the connection was secured: TLS 1.3 with the
+	// ML-KEM-1024 hybrid the agent offers first.
+	if c := devs[0].Crypto; c.TLSVersion != "TLS 1.3" || c.TLSGroup != "SecP384r1MLKEM1024" || !c.PostQuantum ||
+		c.CertAlgorithm != "ECDSA P-256" || c.SeenAt == nil {
+		t.Fatalf("crypto posture: %+v", c)
+	}
 	// Heartbeat records last-seen.
 	time.Sleep(500 * time.Millisecond)
 	d, _ := e.st.GetDevice(ctx, enr.DeviceID)

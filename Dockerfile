@@ -6,7 +6,9 @@ RUN npm ci --no-audit --no-fund
 COPY web/ ./
 RUN npm run build
 
-FROM golang:1.24-bookworm AS build
+FROM golang:1.27.5-bookworm AS build
+# FIPS 140-3 validated Go Cryptographic Module v1.26.0 (CMVP #5581).
+ENV GOFIPS140=v1.26.0
 RUN apt-get update -q && apt-get install -y -q --no-install-recommends rpm && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY go.mod go.sum ./

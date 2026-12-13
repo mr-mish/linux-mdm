@@ -146,7 +146,8 @@ func run(log *slog.Logger, listen, publicURL, dbURL, dataDir, keysDir, adminToke
 		return err
 	}
 	log.Info("linux-mdm server listening", "addr", ln.Addr().String(), "public_url", publicURL, "version", version.Version,
-		"tenant", k.Root.TenantID, "signing_key", k.Signer.Cert.KeyID, "signing_key_expires", k.Signer.Cert.NotAfter, "ca_sha256", ca.Fingerprint(), "console", web.Console() != nil, "downloads", downloadsDir)
+		"tenant", k.Root.TenantID, "signing_key", k.Signer.Cert.KeyID, "signing_key_expires", k.Signer.Cert.NotAfter, "ca_sha256", ca.Fingerprint(), "console", web.Console() != nil, "downloads", downloadsDir,
+		"crypto", pki.FIPSState().String())
 	return srv.Serve(ctx, ln)
 }
 

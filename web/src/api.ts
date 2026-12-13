@@ -25,6 +25,19 @@ export interface Device {
   agent_manual_update?: boolean
   // The user the device is assigned to.
   user?: DeviceOwner | null
+  // How the device's last connection was secured.
+  crypto?: CryptoPosture
+}
+
+export interface CryptoPosture {
+  tls_version?: string
+  tls_group?: string
+  tls_cipher?: string
+  post_quantum: boolean
+  cert_algorithm?: string
+  fips_mode: boolean
+  fips_module?: string
+  seen_at?: string | null
 }
 
 export interface DeviceOwner {

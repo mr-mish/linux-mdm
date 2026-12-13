@@ -3,7 +3,6 @@ package main
 
 import (
 	"bytes"
-	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
 	"flag"
@@ -296,7 +295,7 @@ func client() (*http.Client, string, string) {
 	}
 	pool := x509.NewCertPool()
 	pool.AddCert(ca)
-	return &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool}}}, srv, tok
+	return &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{TLSClientConfig: pki.AdminTLS(pool)}}, srv, tok
 }
 
 func call(method, path string, body, out any) {
