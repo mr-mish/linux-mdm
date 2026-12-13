@@ -103,8 +103,12 @@ func main() {
 			err = agent.ErrNotEnrolled
 		}
 		if err == nil {
-			fmt.Printf("device_id:  %s\ntenant_id:  %s\nserver:     %s\ngateway:    %s\nroot_key:   %s\ncrypto:     %s\n",
-				e.DeviceID, e.TenantID, e.ServerURL, e.GatewayURL, signing.KeyID(e.RootPublic), pki.FIPSState())
+			pq := e.PQRootKeyID()
+			if pq == "" {
+				pq = "none yet (ed25519 only until the server sends one)"
+			}
+			fmt.Printf("device_id:  %s\ntenant_id:  %s\nserver:     %s\ngateway:    %s\nroot_key:   %s\npq_root:    %s (ML-DSA-87)\ncrypto:     %s\n",
+				e.DeviceID, e.TenantID, e.ServerURL, e.GatewayURL, signing.KeyID(e.RootPublic), pq, pki.FIPSState())
 		}
 	case "policy":
 		err = runPolicy(ctx, *stateDir, flag.Args()[1:])

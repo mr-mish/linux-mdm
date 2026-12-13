@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/sha256"
+	"crypto/sha512"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -174,7 +175,7 @@ func (a *Agent) startUpdate(ctx context.Context, ws *websocket.Conn, c protocol.
 	if pkg == nil {
 		return fail(fmt.Sprintf("the server has no %s package of %s for %s", format, c.Version, arch))
 	}
-	if !pkgNameRE.MatchString(pkg.Name) || len(pkg.SHA256) != 64 {
+	if !pkgNameRE.MatchString(pkg.Name) || len(pkg.SHA256) != 64 || (pkg.SHA384 != "" && len(pkg.SHA384) != 96) {
 		return fail("bad package entry " + pkg.Name)
 	}
 	a.clearUpdate()
@@ -226,8 +227,8 @@ func (a *Agent) download(ctx context.Context, pkg *protocol.AgentPackage, path s
 	if err != nil {
 		return err
 	}
-	h := sha256.New()
-	n, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(resp.Body, maxPackageSize+1))
+	h, h384 := sha256.New(), sha512.New384()
+	n, err := io.Copy(io.MultiWriter(f, h, h384), io.LimitReader(resp.Body, maxPackageSize+1))
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
@@ -239,6 +240,11 @@ func (a *Agent) download(ctx context.Context, pkg *protocol.AgentPackage, path s
 	}
 	if got := hex.EncodeToString(h.Sum(nil)); got != strings.ToLower(pkg.SHA256) {
 		return fmt.Errorf("%s has SHA-256 %s, the server signed %s; not installing", pkg.Name, got, pkg.SHA256)
+	}
+	if pkg.SHA384 != "" {
+		if got := hex.EncodeToString(h384.Sum(nil)); got != strings.ToLower(pkg.SHA384) {
+			return fmt.Errorf("%s has SHA-384 %s, the server signed %s; not installing", pkg.Name, got, pkg.SHA384)
+		}
 	}
 	return nil
 }

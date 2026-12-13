@@ -127,6 +127,15 @@ func Enroll(ctx context.Context, enrollment string, stateDir string, info protoc
 	if len(er.RootPublic) != 32 {
 		return nil, errors.New("server returned an invalid root public key")
 	}
+	var pqRoot []byte
+	if er.RootEndorsement != nil {
+		// Pinned from the start: this device never accepts an
+		// ed25519-only bundle.
+		if _, err := er.RootEndorsement.Verify(er.RootPublic, er.TenantID); err != nil {
+			return nil, fmt.Errorf("server returned an invalid ML-DSA-87 root: %w", err)
+		}
+		pqRoot = er.RootEndorsement.PQPublicKey
+	}
 
 	keyPEM, err := pki.EncodeKeyPEM(key)
 	if err != nil {
@@ -150,6 +159,7 @@ func Enroll(ctx context.Context, enrollment string, stateDir string, info protoc
 		ServerURL:  ei.ServerURL,
 		GatewayURL: er.GatewayURL,
 		RootPublic: er.RootPublic,
+		PQRoot:     pqRoot,
 	}
 	// Written last: its presence marks a complete enrollment.
 	if err := signing.WriteJSON(filepath.Join(stateDir, fileState), e, 0o600); err != nil {

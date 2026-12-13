@@ -84,9 +84,13 @@ func (a *Agent) handleCommand(ctx context.Context, ws *websocket.Conn, raw json.
 		a.Log.Error("rejected command: bad envelope", "err", err)
 		return nil
 	}
-	v := &signing.Verifier{RootPub: a.ID.RootPublic, TenantID: a.ID.TenantID}
+	var v *signing.Verifier
+	var err error
 	if a.Engine != nil && a.Engine.Verifier != nil {
 		v = a.Engine.Verifier
+	} else if v, err = a.ID.Verifier(a.Dir); err != nil {
+		a.Log.Error("rejected command", "err", err)
+		return nil
 	}
 	payload, err := v.Open(&env)
 	if err != nil {

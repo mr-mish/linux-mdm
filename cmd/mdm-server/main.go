@@ -147,7 +147,7 @@ func run(log *slog.Logger, listen, publicURL, dbURL, dataDir, keysDir, adminToke
 	}
 	log.Info("linux-mdm server listening", "addr", ln.Addr().String(), "public_url", publicURL, "version", version.Version,
 		"tenant", k.Root.TenantID, "signing_key", k.Signer.Cert.KeyID, "signing_key_expires", k.Signer.Cert.NotAfter, "ca_sha256", ca.Fingerprint(), "console", web.Console() != nil, "downloads", downloadsDir,
-		"crypto", pki.FIPSState().String())
+		"crypto", pki.FIPSState().String(), "signing", signingKind(k))
 	return srv.Serve(ctx, ln)
 }
 
@@ -158,4 +158,11 @@ func envDur(name string, def time.Duration) time.Duration {
 		}
 	}
 	return def
+}
+
+func signingKind(k *keys.ServerKeys) string {
+	if k.PostQuantum() {
+		return "ed25519 + ML-DSA-87 (root " + k.Signer.Cert.PQ.RootKeyID + ")"
+	}
+	return "ed25519 only; run `mdmctl keys pq-init` to add ML-DSA-87"
 }

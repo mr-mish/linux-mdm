@@ -81,3 +81,23 @@ It asks you to type `restore`, stops the server, goes back to the code the backu
 2. After it is merged, run `scripts/upgrade-server.sh` on the server.
 
 The server image builds the agent packages from the same commit, so there is nothing else to copy.
+
+## Add the post-quantum (ML-DSA-87) root, 0.13.0 and later
+
+Servers set up with `mdmctl keys init` from 0.13.0 on have an ML-DSA-87 root from the start. A server set up earlier signs with ed25519 only until you add one. Devices keep working throughout and nothing re-enrolls.
+
+1. Upgrade the server to 0.13.0 or newer (above).
+2. Run `mdmctl keys pq-init` where the root key is. If it is still in `deploy/keys/root` on the server, use the mdmctl in the server image:
+
+   ```
+   docker compose -f deploy/docker-compose.yml run --rm --no-deps --user 0 \
+     -v "$PWD/deploy/keys:/k" --entrypoint mdmctl server \
+     keys pq-init --root /k/root/root.key --server-dir /k/server
+   sudo chown -R 65532:65532 deploy/keys/server
+   docker compose -f deploy/docker-compose.yml restart server
+   ```
+
+   If you keep the root key offline, run `mdmctl keys pq-init --root root.key --server-dir server` there (mdmctl 0.13.0 or newer), then copy the five files of `server/` to `deploy/keys/server`, run the `chown` and restart the server.
+3. `root-pq.key` now sits next to `root.key`. Keep it with it: `mdmctl keys rotate` uses it and refuses to rotate without it, because devices that pinned the ML-DSA-87 root reject anything signed with ed25519 only.
+
+The server log line `linux-mdm server listening` shows `signing="ed25519 + ML-DSA-87 (root …)"`. Each agent from 0.13.0 pins the new root from the next profile it receives (the root key vouches for it), and from then on requires a valid ML-DSA-87 signature on every profile and command. The console shows this per device under **Profile signing**; `mdm-agent status` shows it as `pq_root`. Agents older than 0.13.0 keep checking ed25519 only until they update.

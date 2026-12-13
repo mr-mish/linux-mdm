@@ -10,6 +10,7 @@
 package control
 
 import (
+	"crypto/mldsa"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,6 +20,8 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/mr-mish/linux-mdm/internal/signing"
 )
 
 // Tenant states.
@@ -93,6 +96,9 @@ type Secrets struct {
 	// RootKey is the tenant's root signing key (ed25519 seed). It never
 	// leaves the control plane.
 	RootKey []byte `json:"root_key"`
+	// PQRootKey is the tenant's ML-DSA-87 root signing key (seed). Tenants
+	// made before it existed get one at their next key rotation.
+	PQRootKey []byte `json:"pq_root_key,omitempty"`
 	// HostKey is the server's SSH host key (ed25519 seed).
 	HostKey []byte `json:"host_key"`
 	// Enrollment is the latest enrollment string minted for the tenant.
@@ -233,4 +239,12 @@ func cloneMap(m map[string]string) map[string]string {
 		c[k] = v
 	}
 	return c
+}
+
+// pqRoot returns the ML-DSA-87 root key, or nil for a tenant without one.
+func (s *Secrets) pqRoot() (*mldsa.PrivateKey, error) {
+	if len(s.PQRootKey) == 0 {
+		return nil, nil
+	}
+	return signing.PQKeyFromSeed(s.PQRootKey)
 }

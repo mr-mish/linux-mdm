@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/sha512"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -46,7 +47,7 @@ type releaseCache struct {
 	mu     sync.Mutex
 	key    string
 	rel    AgentRelease
-	hashes map[string]string // name|size|mtime -> sha256
+	hashes map[string]pkgHashes // name|size|mtime -> hashes
 }
 
 // agentRelease returns the newest agent version in DownloadsDir and every
@@ -98,7 +99,7 @@ func (s *Server) agentRelease() AgentRelease {
 			best = p.ver
 		}
 	}
-	hashes := map[string]string{}
+	hashes := map[string]pkgHashes{}
 	rel := AgentRelease{Version: best, Packages: []protocol.AgentPackage{}}
 	for _, p := range pkgs {
 		if p.ver != best {
@@ -112,7 +113,7 @@ func (s *Server) agentRelease() AgentRelease {
 			}
 		}
 		hashes[p.key] = sum
-		p.SHA256 = sum
+		p.SHA256, p.SHA384 = sum.sha256, sum.sha384
 		rel.Packages = append(rel.Packages, p.AgentPackage)
 	}
 	sort.Slice(rel.Packages, func(i, j int) bool { return rel.Packages[i].Name < rel.Packages[j].Name })
@@ -120,17 +121,19 @@ func (s *Server) agentRelease() AgentRelease {
 	return rel
 }
 
-func hashFile(path string) (string, error) {
+type pkgHashes struct{ sha256, sha384 string }
+
+func hashFile(path string) (pkgHashes, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return "", err
+		return pkgHashes{}, err
 	}
 	defer f.Close()
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return "", err
+	h256, h384 := sha256.New(), sha512.New384()
+	if _, err := io.Copy(io.MultiWriter(h256, h384), f); err != nil {
+		return pkgHashes{}, err
 	}
-	return hex.EncodeToString(h.Sum(nil)), nil
+	return pkgHashes{hex.EncodeToString(h256.Sum(nil)), hex.EncodeToString(h384.Sum(nil))}, nil
 }
 
 // autoUpdateOn reports whether agents update themselves when they connect.

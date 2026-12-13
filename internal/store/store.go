@@ -55,6 +55,9 @@ type CryptoPosture struct {
 	CertAlgorithm string `json:"cert_algorithm,omitempty"`
 	FIPSMode      bool   `json:"fips_mode"`
 	FIPSModule    string `json:"fips_module,omitempty"`
+	// PQRootKeyID is the ML-DSA-87 root the agent has pinned; empty means
+	// it verifies bundles with ed25519 only.
+	PQRootKeyID string `json:"pq_root_key_id,omitempty"`
 	// SeenAt is when this posture was recorded; nil before the device
 	// first connected with a server that records it.
 	SeenAt *time.Time `json:"seen_at,omitempty"`
