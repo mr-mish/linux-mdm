@@ -286,3 +286,82 @@ func (s *Server) handleUserTimeline(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, TimelineView{Events: ev})
 }
+
+// --- logged-in users ---
+
+// itemLastUser is the status item with the last user who logged in.
+const itemLastUser = "login.last_user"
+
+// lastUser reads a device's last logged-in user from its status items.
+func (s *Server) lastUser(ctx context.Context, deviceID string) string {
+	items, err := s.cfg.Store.ListStatusItems(ctx, deviceID)
+	if err != nil {
+		return ""
+	}
+	for _, it := range items {
+		if it.Key == itemLastUser {
+			return itemText(it.Value)
+		}
+	}
+	return ""
+}
+
+// matchLogin finds the directory user a local login name belongs to: same
+// user name, or an email or user name whose part before @ is the login.
+func (ix *userIndex) matchLogin(login string) *store.User {
+	if login == "" || login == "root" {
+		return nil
+	}
+	var hit *store.User
+	for i := range ix.users {
+		u := &ix.users[i]
+		if u.State == store.UserDeprovisioned {
+			continue
+		}
+		if strings.EqualFold(u.UserName, login) {
+			return u
+		}
+		for _, n := range []string{u.UserName, u.Email} {
+			if local, _, ok := strings.Cut(n, "@"); ok && strings.EqualFold(local, login) {
+				if hit != nil && hit.ID != u.ID {
+					return nil // ambiguous
+				}
+				hit = u
+			}
+		}
+	}
+	return hit
+}
+
+func (s *Server) fillLastUser(ctx context.Context, v *DeviceView, ix *userIndex) {
+	v.LastUser = s.lastUser(ctx, v.ID)
+	if v.User == nil && v.Managed() {
+		if u := ix.matchLogin(v.LastUser); u != nil {
+			v.SuggestedUser = ownerView(u)
+		}
+	}
+}
+
+// autoAssign gives an unassigned device to the user who logs in on it,
+// when the lifecycle setting asks for that.
+func (s *Server) autoAssign(ctx context.Context, deviceID string) {
+	if !s.lifecycle(ctx).AutoAssign {
+		return
+	}
+	d, err := s.cfg.Store.GetDevice(ctx, deviceID)
+	if err != nil || !d.Managed() {
+		return
+	}
+	ix, err := s.loadUsers(ctx)
+	if err != nil || ix.devUsers[d.ID] != "" {
+		return
+	}
+	u := ix.matchLogin(s.lastUser(ctx, d.ID))
+	if u == nil {
+		return
+	}
+	actx := withPrincipal(ctx, &Principal{Name: "system:auto-assign"})
+	if err := s.assignDevice(actx, d, u.ID, ix); err != nil {
+		s.log.Warn("auto-assign", "device", d.ID, "err", err)
+	}
+}

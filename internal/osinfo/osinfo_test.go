@@ -35,3 +35,21 @@ func TestFamily(t *testing.T) {
 		}
 	}
 }
+
+func TestCleanSerial(t *testing.T) {
+	for in, want := range map[string]string{
+		"PF3ABC12\n":             "PF3ABC12",
+		"10000000abcdef12\x00":   "10000000abcdef12",
+		"To Be Filled By O.E.M.": "",
+		"Default string":         "",
+		"System Serial Number":   "",
+		"0000000000":             "",
+		"":                       "",
+		"VMware-56 4d 7a 1b":     "VMware-56 4d 7a 1b",
+		"Not Specified":          "",
+	} {
+		if got := CleanSerial(in); got != want {
+			t.Errorf("CleanSerial(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

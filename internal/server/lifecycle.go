@@ -39,6 +39,9 @@ type LifecycleSettings struct {
 	// ReenrollKeepUser keeps a device's user when the same machine
 	// enrolls again; otherwise the new record starts unassigned.
 	ReenrollKeepUser bool `json:"reenroll_keep_user"`
+	// AutoAssign gives an unassigned device to the directory user whose
+	// user name matches the last user who logged in on it.
+	AutoAssign bool `json:"auto_assign"`
 }
 
 const lifecycleSettingKey = "lifecycle"

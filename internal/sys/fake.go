@@ -73,3 +73,16 @@ func (f *Fake) Ran(prefix string) bool {
 	}
 	return false
 }
+
+// Count returns how many command lines started with prefix.
+func (f *Fake) Count(prefix string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, c := range f.Calls {
+		if c == prefix || strings.HasPrefix(c, prefix+" ") {
+			n++
+		}
+	}
+	return n
+}

@@ -3,7 +3,9 @@ package e2e
 import (
 	"context"
 	"net/http"
+	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -21,6 +23,12 @@ func (e *env) enrollOnly(t *testing.T, di protocol.DeviceInfo) string {
 		t.Fatal(err)
 	}
 	return enr.DeviceID
+}
+
+// resetLifecycle puts the lifecycle settings back to their defaults when
+// the test ends; settings are shared by every test on one database.
+func (e *env) resetLifecycle(t *testing.T) {
+	t.Cleanup(func() { _ = e.st.PutSetting(context.Background(), "lifecycle", "") })
 }
 
 func (e *env) device(t *testing.T, id string) server.DeviceView {
@@ -51,6 +59,7 @@ func actions(tl server.TimelineView) []string {
 
 func TestPrestageClaimedOnEnroll(t *testing.T) {
 	e := newEnv(t)
+	e.resetLifecycle(t)
 	ann := e.mkUser(t, server.UserRequest{UserName: "ann", Email: "ann@example.com"})
 	if code := e.admin(t, "PUT", "/v1/admin/groups/finance", server.GroupRequest{Members: []string{}}, nil); code != http.StatusOK {
 		t.Fatalf("group: %d", code)
@@ -115,6 +124,7 @@ func TestPrestageClaimedOnEnroll(t *testing.T) {
 
 func TestReenrollAdoptsOldRecordAndDelete(t *testing.T) {
 	e := newEnv(t)
+	e.resetLifecycle(t)
 	bob := e.mkUser(t, server.UserRequest{UserName: "bob"})
 	e.admin(t, "PUT", "/v1/admin/groups/lab", server.GroupRequest{Members: []string{}}, nil)
 	first := e.enrollOnly(t, protocol.DeviceInfo{Hostname: "lab-1", MachineID: "machine-A"})
@@ -179,6 +189,7 @@ func TestReenrollAdoptsOldRecordAndDelete(t *testing.T) {
 
 func TestLostModeAndInactive(t *testing.T) {
 	e := newEnv(t)
+	e.resetLifecycle(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	d := startDevice(t, ctx, e, e, "laptop-lost")
@@ -192,12 +203,29 @@ func TestLostModeAndInactive(t *testing.T) {
 	if v.State != store.DeviceLost || v.LostMessage == "" || v.LostPhone != "+1 555 0100" {
 		t.Fatalf("lost device: %+v", v)
 	}
-	// This test agent predates Lost mode, so it reports the action as unknown.
-	if c := e.waitCommand(t, d.id, c.ID); c.Action != store.ActionLostMode {
-		t.Fatalf("command: %+v", c)
+	if c := e.waitCommand(t, d.id, c.ID); c.State != store.CmdSucceeded {
+		t.Fatalf("lost mode command: %+v", c)
+	}
+	nologin := d.host.Path("/etc/nologin")
+	if b, err := os.ReadFile(nologin); err != nil || !strings.Contains(string(b), v.LostMessage) || !strings.Contains(string(b), "+1 555 0100") {
+		t.Fatalf("nologin: %q %v", b, err)
+	}
+	// The agent keeps locking sessions.
+	deadline := time.Now().Add(5 * time.Second)
+	for d.host.Count("loginctl lock-sessions") < 3 {
+		if time.Now().After(deadline) {
+			t.Fatal("sessions were not locked again")
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 	if code := e.admin(t, "POST", "/v1/admin/devices/"+d.id+"/actions", server.ActionRequest{Action: store.ActionClearLostMode}, &c); code != http.StatusAccepted {
 		t.Fatalf("clear lost mode: %d", code)
+	}
+	if c := e.waitCommand(t, d.id, c.ID); c.State != store.CmdSucceeded {
+		t.Fatalf("clear command: %+v", c)
+	}
+	if _, err := os.Stat(nologin); !os.IsNotExist(err) {
+		t.Fatalf("nologin left behind: %v", err)
 	}
 	if v := e.device(t, d.id); v.State != store.DeviceEnrolled || v.LostAt != nil {
 		t.Fatalf("after clear: %+v", v)
@@ -222,6 +250,7 @@ func TestLostModeAndInactive(t *testing.T) {
 
 func TestUserLifecycleAndOffboarding(t *testing.T) {
 	e := newEnv(t)
+	e.resetLifecycle(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
@@ -322,5 +351,45 @@ func TestUserLifecycleAndOffboarding(t *testing.T) {
 	}
 	if v := e.device(t, dev.id); v.User == nil || v.User.ID != fay.ID || v.Ownership != "personal" || v.AssetTag != "Z-1" {
 		t.Fatalf("after import: %+v", v)
+	}
+}
+
+func TestLastUserSuggestionAndAutoAssign(t *testing.T) {
+	e := newEnv(t)
+	e.resetLifecycle(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	gil := e.mkUser(t, server.UserRequest{UserName: "gil@example.com", Email: "gil@example.com"})
+	lastUsers.Store("gil-pc", "gil")
+	lastUsers.Store("hal-pc", "gil")
+	d := startDevice(t, ctx, e, e, "gil-pc")
+	wait := func(id string, ok func(server.DeviceView) bool) server.DeviceView {
+		t.Helper()
+		var v server.DeviceView
+		for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+			if v = e.device(t, id); ok(v) {
+				return v
+			}
+		}
+		t.Fatalf("device %s: %+v", id, v)
+		return v
+	}
+	v := wait(d.id, func(v server.DeviceView) bool { return v.LastUser == "gil" })
+	if v.User != nil || v.SuggestedUser == nil || v.SuggestedUser.ID != gil.ID {
+		t.Fatalf("suggestion: %+v", v)
+	}
+	// With auto_assign on, the next device the user logs in on is theirs.
+	e.admin(t, "PUT", "/v1/admin/settings/lifecycle", map[string]any{"auto_assign": true}, nil)
+	h := startDevice(t, ctx, e, e, "hal-pc")
+	v = wait(h.id, func(v server.DeviceView) bool { return v.User != nil })
+	if v.User.ID != gil.ID || v.SuggestedUser != nil {
+		t.Fatalf("auto-assigned: %+v", v)
+	}
+	var tl server.TimelineView
+	e.admin(t, "GET", "/v1/admin/devices/"+h.id+"/timeline", nil, &tl)
+	if !slices.ContainsFunc(tl.Events, func(ev store.AuditEntry) bool {
+		return ev.Action == "device.user_assigned" && ev.Actor == "system:auto-assign"
+	}) {
+		t.Fatalf("timeline: %v", actions(tl))
 	}
 }

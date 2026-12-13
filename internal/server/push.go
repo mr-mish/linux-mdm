@@ -109,6 +109,9 @@ func (s *Server) handleStatus(ctx context.Context, deviceID string, raw json.Raw
 		if err := s.cfg.Store.PutStatusItems(ctx, deviceID, items); err != nil {
 			s.log.Error("store status items", "device", deviceID, "err", err)
 		}
+		if _, ok := r.Items[itemLastUser]; ok {
+			s.autoAssign(ctx, deviceID)
+		}
 	}
 	if len(r.Items) > 0 || len(r.Declarations) > 0 {
 		// Inventory or compliance changed: smart groups may move.

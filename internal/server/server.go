@@ -457,6 +457,11 @@ type DeviceView struct {
 	// State is the lifecycle state: enrolled, inactive, lost, revoked,
 	// retired or replaced.
 	State string `json:"state"`
+	// LastUser is the last user who logged in on the device (agents from
+	// 0.13.0), and SuggestedUser the directory user it matches, for an
+	// unassigned device.
+	LastUser      string       `json:"last_user,omitempty"`
+	SuggestedUser *DeviceOwner `json:"suggested_user,omitempty"`
 }
 
 func (s *Server) deviceView(d *store.Device, agentVer string, inactive time.Duration) DeviceView {
@@ -479,6 +484,7 @@ func (s *Server) handleListDevices(w http.ResponseWriter, r *http.Request) {
 		v := s.deviceView(&d, agentVer, inactive)
 		if ix != nil {
 			v.User = ix.ownerOf(d.ID)
+			s.fillLastUser(r.Context(), &v, ix)
 		}
 		v.Compliance = map[string]int{}
 		if decls, err := s.declarationViews(r.Context(), &d); err == nil {
@@ -500,6 +506,7 @@ func (s *Server) handleGetDevice(w http.ResponseWriter, r *http.Request) {
 	v := s.deviceView(d, s.agentRelease().Version, s.lifecycle(r.Context()).inactiveAfter())
 	if ix, err := s.loadUsers(r.Context()); err == nil {
 		v.User = ix.ownerOf(d.ID)
+		s.fillLastUser(r.Context(), &v, ix)
 	}
 	writeJSON(w, http.StatusOK, v)
 }
