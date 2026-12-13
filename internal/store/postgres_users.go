@@ -15,12 +15,12 @@ func isUnique(err error) bool {
 	return errors.As(err, &pe) && pe.Code == "23505"
 }
 
-const userCols = `id, user_name, external_id, given_name, family_name, display_name, email, department, title, active, role, source, password_hash, created_at, updated_at`
+const userCols = `id, user_name, external_id, given_name, family_name, display_name, email, department, title, active, role, source, password_hash, created_at, updated_at, state, deprovisioned_at, idp_deleted`
 
 func scanUser(row pgx.Row) (*User, error) {
 	var u User
 	err := row.Scan(&u.ID, &u.UserName, &u.ExternalID, &u.GivenName, &u.FamilyName, &u.DisplayName, &u.Email,
-		&u.Department, &u.Title, &u.Active, &u.Role, &u.Source, &u.PasswordHash, &u.CreatedAt, &u.UpdatedAt)
+		&u.Department, &u.Title, &u.Active, &u.Role, &u.Source, &u.PasswordHash, &u.CreatedAt, &u.UpdatedAt, &u.State, &u.DeprovisionedAt, &u.IdPDeleted)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -28,11 +28,13 @@ func scanUser(row pgx.Row) (*User, error) {
 }
 
 func (p *Postgres) CreateUser(ctx context.Context, tenantID string, u *User) error {
+	fillState(u)
 	got, err := scanUser(p.Pool.QueryRow(ctx, `
-		INSERT INTO users (tenant_id, id, user_name, external_id, given_name, family_name, display_name, email, department, title, active, role, source, password_hash)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+		INSERT INTO users (tenant_id, id, user_name, external_id, given_name, family_name, display_name, email, department, title, active, role, source, password_hash, state, deprovisioned_at, idp_deleted)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
 		RETURNING `+userCols,
-		tenantID, u.ID, u.UserName, u.ExternalID, u.GivenName, u.FamilyName, u.DisplayName, u.Email, u.Department, u.Title, u.Active, u.Role, u.Source, u.PasswordHash))
+		tenantID, u.ID, u.UserName, u.ExternalID, u.GivenName, u.FamilyName, u.DisplayName, u.Email, u.Department, u.Title, u.Active, u.Role, u.Source, u.PasswordHash,
+		u.State, u.DeprovisionedAt, u.IdPDeleted))
 	if isUnique(err) {
 		return ErrConflict
 	}
@@ -44,12 +46,14 @@ func (p *Postgres) CreateUser(ctx context.Context, tenantID string, u *User) err
 }
 
 func (p *Postgres) UpdateUser(ctx context.Context, tenantID string, u *User) error {
+	fillState(u)
 	got, err := scanUser(p.Pool.QueryRow(ctx, `
 		UPDATE users SET user_name = $3, external_id = $4, given_name = $5, family_name = $6, display_name = $7, email = $8,
-			department = $9, title = $10, active = $11, role = $12, source = $13, updated_at = now()
+			department = $9, title = $10, active = $11, role = $12, source = $13, state = $14, deprovisioned_at = $15, idp_deleted = $16, updated_at = now()
 		WHERE tenant_id = $1 AND id = $2
 		RETURNING `+userCols,
-		tenantID, u.ID, u.UserName, u.ExternalID, u.GivenName, u.FamilyName, u.DisplayName, u.Email, u.Department, u.Title, u.Active, u.Role, u.Source))
+		tenantID, u.ID, u.UserName, u.ExternalID, u.GivenName, u.FamilyName, u.DisplayName, u.Email, u.Department, u.Title, u.Active, u.Role, u.Source,
+		u.State, u.DeprovisionedAt, u.IdPDeleted))
 	if isUnique(err) {
 		return ErrConflict
 	}

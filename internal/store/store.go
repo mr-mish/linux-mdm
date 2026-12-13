@@ -38,6 +38,25 @@ type Device struct {
 	RetiredAt    *time.Time `json:"retired_at,omitempty"`
 	// Crypto is how the device's last connection was secured.
 	Crypto CryptoPosture `json:"crypto"`
+
+	// Serial is the hardware serial number the agent reports (DMI), if any.
+	Serial string `json:"serial"`
+	// Ownership is company, personal or shared.
+	Ownership string `json:"ownership"`
+	AssetTag  string `json:"asset_tag"`
+	// LostAt is set while the device is in Lost mode: the agent keeps
+	// every session locked and shows LostMessage and LostPhone.
+	LostAt      *time.Time `json:"lost_at,omitempty"`
+	LostMessage string     `json:"lost_message,omitempty"`
+	LostPhone   string     `json:"lost_phone,omitempty"`
+	// ReviewReason is set when the device needs an admin's attention,
+	// such as after its owner was deprovisioned.
+	ReviewReason string `json:"review_reason,omitempty"`
+	// ReplacedBy is the device record that took over after the same
+	// machine enrolled again.
+	ReplacedBy string `json:"replaced_by,omitempty"`
+	// PrestageID is the pre-stage record this device claimed at enrollment.
+	PrestageID string `json:"prestage_id,omitempty"`
 }
 
 // CryptoPosture records how a device's last gateway connection was
@@ -209,6 +228,38 @@ type Store interface {
 
 	AppendAudit(ctx context.Context, e AuditEntry) error
 	ListAudit(ctx context.Context, tenantID string, limit int) ([]AuditEntry, error)
+	// ListAuditFor returns a timeline's entries, newest first.
+	ListAuditFor(ctx context.Context, tenantID string, f AuditFilter) ([]AuditEntry, error)
+
+	// SetDeviceDetails sets a device's ownership and asset tag.
+	SetDeviceDetails(ctx context.Context, id, ownership, assetTag string) error
+	// SetLostMode turns Lost mode on (at set) or off (at nil).
+	SetLostMode(ctx context.Context, id string, at *time.Time, message, phone string) error
+	// SetDeviceReview sets or clears ("") why a device needs review.
+	SetDeviceReview(ctx context.Context, id, reason string) error
+	// SetReplacedBy records that newID took over from device id.
+	SetReplacedBy(ctx context.Context, id, newID string) error
+	// SetDevicePrestage records the pre-stage record a device claimed.
+	SetDevicePrestage(ctx context.Context, id, prestageID string) error
+	// DeleteDevice removes a device and everything kept for it except
+	// the audit log.
+	DeleteDevice(ctx context.Context, id string) error
+
+	// CreatePrestage adds a pre-stage record.
+	CreatePrestage(ctx context.Context, p *Prestage) error
+	// UpdatePrestage replaces an unclaimed record's fields.
+	UpdatePrestage(ctx context.Context, p *Prestage) error
+	GetPrestage(ctx context.Context, tenantID, id string) (*Prestage, error)
+	ListPrestages(ctx context.Context, tenantID string) ([]Prestage, error)
+	DeletePrestage(ctx context.Context, tenantID, id string) error
+	// ClaimPrestage marks a record claimed by a device. It returns
+	// ErrConflict if another device claimed it first.
+	ClaimPrestage(ctx context.Context, tenantID, id, deviceID string, at time.Time) error
+
+	// CreateInvite stores an invite and drops the user's older ones.
+	CreateInvite(ctx context.Context, inv *Invite) error
+	// UseInvite consumes an unexpired invite.
+	UseInvite(ctx context.Context, tokenHash []byte, now time.Time) (*Invite, error)
 
 	Close()
 }

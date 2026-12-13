@@ -14,6 +14,10 @@ const (
 	ActionLock     = "lock"
 	ActionReenroll = "reenroll"
 	ActionRetire   = "retire"
+	// ActionLostMode turns Lost mode on: the agent keeps every session
+	// locked and shows a message until ActionClearLostMode.
+	ActionLostMode      = "lost_mode"
+	ActionClearLostMode = "clear_lost_mode"
 	// ActionUpdateAgent installs the server's agent package (Command.Version).
 	ActionUpdateAgent = "update_agent"
 )

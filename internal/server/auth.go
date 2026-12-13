@@ -291,21 +291,29 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.logins.reset(key)
-	raw := make([]byte, 32)
-	if _, err := rand.Read(raw); err != nil {
-		writeErr(w, http.StatusInternalServerError, "internal", "rng failed")
-		return
-	}
-	tok := base64.RawURLEncoding.EncodeToString(raw)
-	sess := &store.Session{TokenHash: store.HashToken(tok), TenantID: s.cfg.TenantID, UserID: u.ID, ExpiresAt: now.Add(sessionTTL).UTC()}
-	if err := s.cfg.Store.CreateSession(ctx, sess); err != nil {
+	resp, err := s.startSession(ctx, u, role)
+	if err != nil {
 		s.log.Error("create session failed", "err", err)
 		writeErr(w, http.StatusInternalServerError, "internal", "could not sign in")
 		return
 	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// startSession signs a user in with the given console role.
+func (s *Server) startSession(ctx context.Context, u *store.User, role string) (*LoginResponse, error) {
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		return nil, err
+	}
+	tok := base64.RawURLEncoding.EncodeToString(raw)
+	sess := &store.Session{TokenHash: store.HashToken(tok), TenantID: s.cfg.TenantID, UserID: u.ID, ExpiresAt: time.Now().Add(sessionTTL).UTC()}
+	if err := s.cfg.Store.CreateSession(ctx, sess); err != nil {
+		return nil, err
+	}
 	p := Principal{Name: u.UserName, UserID: u.ID, Role: role}
 	s.audit(withPrincipal(ctx, &p), u.UserName, "user.signed_in", u.ID, nil)
-	writeJSON(w, http.StatusOK, LoginResponse{Token: tok, ExpiresAt: sess.ExpiresAt, Principal: p})
+	return &LoginResponse{Token: tok, ExpiresAt: sess.ExpiresAt, Principal: p}, nil
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {

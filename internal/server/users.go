@@ -41,6 +41,8 @@ type UserView struct {
 	HasPassword   bool   `json:"has_password"`
 	// Devices are the IDs of devices assigned to the user.
 	Devices []string `json:"devices"`
+	// Invite is the invite link, only in the response that created it.
+	Invite *InviteResponse `json:"invite,omitempty"`
 }
 
 // UserGroupView is a user group as returned by the admin API.
@@ -165,6 +167,9 @@ type UserRequest struct {
 	Role        string `json:"role"`
 	// Password is only read on create; use the password route to change it.
 	Password string `json:"password,omitempty"`
+	// Invite, on create, makes a one-time link for the user to set their
+	// own password (returned once in the response's invite field).
+	Invite bool `json:"invite,omitempty"`
 }
 
 func validUserName(n string) error {
@@ -247,6 +252,22 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 	}
 	s.audit(r.Context(), actor(r.Context()), "user.created", u.ID, map[string]any{"user_name": u.UserName, "role": u.Role})
 	s.userChanged(r.Context())
+	if req.Invite && u.Active {
+		inv, err := s.createInvite(r.Context(), u)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, "internal", "the user was created but the invite failed; try again from the user")
+			return
+		}
+		ix, err := s.loadUsers(r.Context())
+		if err != nil || ix.byID[u.ID] == nil {
+			writeErr(w, http.StatusInternalServerError, "internal", "read failed")
+			return
+		}
+		v := ix.view(ix.byID[u.ID])
+		v.Invite = inv
+		writeJSON(w, http.StatusCreated, v)
+		return
+	}
 	s.respondUser(w, r, http.StatusCreated, u.ID)
 }
 
@@ -293,10 +314,8 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "internal", "could not save the user")
 		return
 	}
-	if before.Active && !u.Active {
-		_ = s.cfg.Store.DeleteUserSessions(ctx, s.cfg.TenantID, u.ID)
-	}
 	s.audit(ctx, actor(ctx), "user.updated", u.ID, map[string]any{"user_name": u.UserName, "role": u.Role, "active": u.Active})
+	s.afterUserState(ctx, u, before.State, "console")
 	s.userChanged(ctx)
 	s.respondUser(w, r, http.StatusOK, u.ID)
 }
@@ -312,6 +331,18 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, http.StatusNotFound, "not_found", "user not found")
 		return
+	}
+	if du, err := s.cfg.Store.DeviceUsers(ctx, s.cfg.TenantID); err == nil {
+		n := 0
+		for _, uid := range du {
+			if uid == id {
+				n++
+			}
+		}
+		if n > 0 {
+			writeErr(w, http.StatusConflict, "has_devices", fmt.Sprintf("%s still has %d device(s); reassign or clear them first", u.UserName, n))
+			return
+		}
 	}
 	if err := s.cfg.Store.DeleteUser(ctx, s.cfg.TenantID, id); err != nil {
 		writeErr(w, http.StatusInternalServerError, "internal", "could not delete the user")
@@ -506,17 +537,27 @@ func (s *Server) handleSetDeviceUser(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, &req) {
 		return
 	}
-	id := r.PathValue("id")
-	if err := s.cfg.Store.SetDeviceUser(ctx, s.cfg.TenantID, id, req.UserID); err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			writeErr(w, http.StatusNotFound, "not_found", "device or user not found")
-			return
-		}
-		writeErr(w, http.StatusInternalServerError, "internal", "could not assign the device")
+	d := s.tenantDevice(w, r)
+	if d == nil {
 		return
 	}
-	s.audit(ctx, actor(ctx), "device.user_assigned", id, map[string]any{"user_id": req.UserID})
-	s.refreshGroups(ctx, id)
+	ix, err := s.loadUsers(ctx)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal", "read failed")
+		return
+	}
+	if err := s.assignDevice(ctx, d, req.UserID, ix); err != nil {
+		switch {
+		case errors.Is(err, store.ErrNotFound):
+			writeErr(w, http.StatusNotFound, "not_found", "device or user not found")
+		case errors.Is(err, errDeprovisioned):
+			writeErr(w, http.StatusConflict, "deprovisioned", err.Error())
+		default:
+			writeErr(w, http.StatusInternalServerError, "internal", "could not assign the device")
+		}
+		return
+	}
+	s.refreshGroups(ctx, d.ID)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -600,6 +641,7 @@ type DeviceOwner struct {
 	DisplayName string `json:"display_name"`
 	Email       string `json:"email"`
 	Active      bool   `json:"active"`
+	State       string `json:"state"`
 }
 
 func (ix *userIndex) ownerOf(deviceID string) *DeviceOwner {
@@ -607,7 +649,7 @@ func (ix *userIndex) ownerOf(deviceID string) *DeviceOwner {
 	if u == nil {
 		return nil
 	}
-	return &DeviceOwner{ID: u.ID, UserName: u.UserName, DisplayName: fullName(u), Email: u.Email, Active: u.Active}
+	return ownerView(u)
 }
 
 func fullName(u *store.User) string {
@@ -631,6 +673,7 @@ func ownerInventory(ix *userIndex, deviceID string, inv map[string]string) {
 	inv["user.department"] = u.Department
 	inv["user.title"] = u.Title
 	inv["user.active"] = strconv.FormatBool(u.Active)
+	inv["user.state"] = u.State
 	var names []string
 	for _, g := range ix.groupsOf(u.ID) {
 		names = append(names, g.DisplayName)

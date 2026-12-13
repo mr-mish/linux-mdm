@@ -28,6 +28,7 @@ type Memory struct {
 	install  string
 	settings map[string]string
 	u        *memUsers
+	lc       *memLifecycle
 }
 
 // NewMemory returns an empty in-memory store.
@@ -100,6 +101,9 @@ func (m *Memory) EnrollDevice(_ context.Context, tokenHash []byte, d *Device) er
 	t.used = true
 	cp := *d
 	cp.TenantID = t.tenantID
+	if cp.Ownership == "" {
+		cp.Ownership = OwnershipCompany
+	}
 	if cp.EnrolledAt.IsZero() {
 		cp.EnrolledAt = m.now()
 	}
@@ -142,6 +146,9 @@ func (m *Memory) UpdateDeviceInfo(_ context.Context, d *Device) error {
 	cur.Hostname, cur.OSID, cur.OSVersion, cur.OSPretty = d.Hostname, d.OSID, d.OSVersion, d.OSPretty
 	cur.Kernel, cur.Arch, cur.AgentVersion, cur.MachineID = d.Kernel, d.Arch, d.AgentVersion, d.MachineID
 	cur.Crypto = d.Crypto
+	if d.Serial != "" {
+		cur.Serial = d.Serial
+	}
 	return nil
 }
 
