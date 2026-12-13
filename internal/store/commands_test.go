@@ -32,6 +32,10 @@ func testCommands(t *testing.T, s Store) {
 		t.Fatalf("command for missing device: %v", err)
 	}
 	s.UpdateCommand(ctx, c1.ID, CmdSucceeded, "locked 2 sessions")
+	// A late "sent" (the agent answered first) must not reopen it.
+	if err := s.UpdateCommand(ctx, c1.ID, CmdSent, ""); err != nil {
+		t.Fatal(err)
+	}
 	open, _ := s.ListCommands(ctx, d.ID, true)
 	if len(open) != 1 || open[0].ID != c2.ID {
 		t.Fatalf("open: %+v", open)
