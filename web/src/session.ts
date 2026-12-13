@@ -27,3 +27,7 @@ export const roleHelp: Record<Role, string> = {
   operator: 'Changes devices, profiles, policies, scripts and groups, and runs remote actions.',
   admin: 'Everything operators do, plus users, Okta SCIM and server settings.',
 }
+
+// The token of an invite link (#/invite/<token>) the console was opened
+// with. main.ts reads it before the router replaces the address.
+export const inviteToken = ref<string | null>(null)

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { api, getToken, setToken, unauthorized, ApiError } from './api'
-import { principal, roleNames } from './session'
+import { inviteToken, principal, roleNames } from './session'
 
 const token = ref(getToken())
 const mode = ref<'password' | 'token'>('password')
@@ -38,6 +38,36 @@ async function signIn() {
   }
 }
 
+// Accepting an invite: the user sets their password and is signed in.
+const invitePw = ref('')
+const invitePw2 = ref('')
+const inviteDone = ref('')
+async function acceptInvite() {
+  if (!inviteToken.value) return
+  if (invitePw.value !== invitePw2.value) {
+    error.value = 'The two passwords differ.'
+    return
+  }
+  busy.value = true
+  error.value = ''
+  try {
+    const res = await api.acceptInvite(inviteToken.value, invitePw.value)
+    invitePw.value = invitePw2.value = ''
+    if (res.token) {
+      setToken(res.token)
+      principal.value = res.principal
+      token.value = res.token
+      inviteToken.value = null
+    } else {
+      inviteDone.value = 'Your password is set. You have no console role yet, so there is nothing to sign in to; an admin can give you one.'
+    }
+  } catch (e) {
+    error.value = e instanceof ApiError ? e.message : `Could not reach the server: ${(e as Error).message}`
+  } finally {
+    busy.value = false
+  }
+}
+
 function signOut() {
   if (token.value) api.logout().catch(() => {})
   setToken(null)
@@ -69,7 +99,31 @@ onUnmounted(() => unauthorized.removeEventListener('unauthorized', onUnauthorize
 </script>
 
 <template>
-  <div v-if="!token" class="login">
+  <div v-if="inviteToken" class="login">
+    <form class="card" @submit.prevent="acceptInvite">
+      <div class="brand" style="padding: 0 0 18px">
+        <span class="logo"><svg width="16" height="16" viewBox="0 0 32 32"><path d="M7 24V8l9 9 9-9v16" stroke="white" stroke-width="3.5" fill="none" stroke-linejoin="round" /></svg></span>
+        linux-mdm
+      </div>
+      <h1 style="margin-bottom: 6px">Set your password</h1>
+      <template v-if="!inviteDone">
+        <p class="muted" style="margin: 0 0 18px">You were invited to the device management console. Choose a password of at least 10 characters.</p>
+        <div v-if="error" class="error">{{ error }}</div>
+        <div class="field">
+          <label for="ipw">Password</label>
+          <input id="ipw" v-model="invitePw" type="password" autocomplete="new-password" autofocus />
+        </div>
+        <div class="field">
+          <label for="ipw2">Password again</label>
+          <input id="ipw2" v-model="invitePw2" type="password" autocomplete="new-password" />
+        </div>
+        <button class="primary" style="width: 100%" :disabled="busy || invitePw.length < 10 || !invitePw2">Set password and sign in</button>
+      </template>
+      <p v-else style="margin: 0">{{ inviteDone }}</p>
+      <button type="button" class="link-button" @click="inviteToken = null; error = ''">Go to the sign-in page</button>
+    </form>
+  </div>
+  <div v-else-if="!token" class="login">
     <form class="card" @submit.prevent="signIn">
       <div class="brand" style="padding: 0 0 18px">
         <span class="logo"><svg width="16" height="16" viewBox="0 0 32 32"><path d="M7 24V8l9 9 9-9v16" stroke="white" stroke-width="3.5" fill="none" stroke-linejoin="round" /></svg></span>
@@ -115,6 +169,7 @@ onUnmounted(() => unauthorized.removeEventListener('unauthorized', onUnauthorize
       <RouterLink to="/groups">Groups</RouterLink>
       <RouterLink to="/attributes">Attributes</RouterLink>
       <RouterLink to="/users">Users</RouterLink>
+      <RouterLink to="/lifecycle">Lifecycle</RouterLink>
       <RouterLink to="/audit">Audit log</RouterLink>
       <div class="spacer" />
       <div v-if="serverVersion" class="muted mono" style="font-size: 12px; padding: 0 12px 6px" title="Server version">v{{ serverVersion }}</div>

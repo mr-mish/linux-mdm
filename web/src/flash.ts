@@ -11,3 +11,16 @@ export function takeFlash(): string {
   pending = ''
   return m
 }
+
+// An invite link made with a new user, shown once on the user's page.
+let pendingInvite: import('./api').Invite | null = null
+
+export function setFlashInvite(i: import('./api').Invite | null) {
+  pendingInvite = i
+}
+
+export function takeFlashInvite() {
+  const i = pendingInvite
+  pendingInvite = null
+  return i
+}

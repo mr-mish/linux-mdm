@@ -38,8 +38,8 @@ API with `dry_run` to check first):
 
 ```csv
 serial,machine_id,hostname,user,ownership,asset_tag,groups,note
-PF3ABC12,,,ann@example.com,company,IT-0042,Finance;Laptops,
-,,pi-lab-07,,shared,,Lab,Raspberry Pi in the lab
+PF3ABC12,,,ann@example.com,company,IT-0042,finance;laptops,
+,,pi-lab-07,,shared,,lab,Raspberry Pi in the lab
 ```
 
 Agents from 0.13.0 report the hardware serial. Older agents only match
@@ -168,6 +168,22 @@ only the fields it names), or `mdmctl lifecycle show|set`:
 | `lost_phone` | empty |
 | `reenroll_keep_user` | `true` |
 | `auto_assign` | `false` |
+
+## In the console
+
+- **Devices**: each device shows its state (inactive, lost, needs review)
+  and the list filters by them. Retired, revoked and replaced records
+  are listed under Removed devices; open one to delete it.
+- **Device page**: Lost mode (with the message and phone number) and
+  Found, ownership and asset tag, serial, last login with a one-click
+  assign of the matching user, the review banner, and the device's
+  history across re-enrollments.
+- **User page**: state, invite link, Suspend, Activate, Deprovision
+  (it says what the offboarding rule will do), their devices and history.
+  A new user can get an invite link straight away. The person opens it,
+  sets a password and is signed in.
+- **Lifecycle page**: pre-stage records (add, edit, delete), CSV imports
+  of pre-stage records and assignments with a dry run, and the settings.
 
 ## API
 
