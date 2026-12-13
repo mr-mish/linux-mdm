@@ -36,6 +36,28 @@ type Device struct {
 	LastSeenAt   *time.Time `json:"last_seen_at,omitempty"`
 	RevokedAt    *time.Time `json:"revoked_at,omitempty"`
 	RetiredAt    *time.Time `json:"retired_at,omitempty"`
+	// Crypto is how the device's last connection was secured.
+	Crypto CryptoPosture `json:"crypto"`
+}
+
+// CryptoPosture records how a device's last gateway connection was
+// secured, for the console and for crypto-profile checks. The server fills
+// the TLS fields from the connection; the FIPS fields come from the agent.
+type CryptoPosture struct {
+	TLSVersion string `json:"tls_version,omitempty"` // e.g. "TLS 1.3"
+	TLSGroup   string `json:"tls_group,omitempty"`   // key exchange, e.g. "SecP384r1MLKEM1024"
+	TLSCipher  string `json:"tls_cipher,omitempty"`  // e.g. "TLS_AES_128_GCM_SHA256"
+	// PostQuantum reports whether the key exchange resists a quantum
+	// attacker (an ML-KEM group).
+	PostQuantum bool `json:"post_quantum"`
+	// CertAlgorithm is the public key algorithm of the device certificate,
+	// e.g. "ECDSA" or "ML-DSA-87".
+	CertAlgorithm string `json:"cert_algorithm,omitempty"`
+	FIPSMode      bool   `json:"fips_mode"`
+	FIPSModule    string `json:"fips_module,omitempty"`
+	// SeenAt is when this posture was recorded; nil before the device
+	// first connected with a server that records it.
+	SeenAt *time.Time `json:"seen_at,omitempty"`
 }
 
 // AuditEntry is one row of the audit log.

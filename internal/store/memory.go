@@ -141,6 +141,7 @@ func (m *Memory) UpdateDeviceInfo(_ context.Context, d *Device) error {
 	}
 	cur.Hostname, cur.OSID, cur.OSVersion, cur.OSPretty = d.Hostname, d.OSID, d.OSVersion, d.OSPretty
 	cur.Kernel, cur.Arch, cur.AgentVersion, cur.MachineID = d.Kernel, d.Arch, d.AgentVersion, d.MachineID
+	cur.Crypto = d.Crypto
 	return nil
 }
 

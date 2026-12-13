@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/mr-mish/linux-mdm/internal/pki"
 	"github.com/mr-mish/linux-mdm/internal/protocol"
 	"github.com/mr-mish/linux-mdm/internal/version"
 )
@@ -56,7 +57,10 @@ func readTrim(path string) string {
 func Collect() protocol.DeviceInfo {
 	rel := readOSRelease()
 	host, _ := os.Hostname()
+	fips := pki.FIPSState()
 	return protocol.DeviceInfo{
+		FIPSMode:     fips.Enabled,
+		FIPSModule:   fips.Module,
 		Hostname:     host,
 		OSID:         rel["ID"],
 		OSVersion:    rel["VERSION_ID"],

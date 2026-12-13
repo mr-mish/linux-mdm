@@ -19,6 +19,7 @@ import (
 
 	"github.com/mr-mish/linux-mdm/internal/agent"
 	"github.com/mr-mish/linux-mdm/internal/osinfo"
+	"github.com/mr-mish/linux-mdm/internal/pki"
 	"github.com/mr-mish/linux-mdm/internal/signing"
 	"github.com/mr-mish/linux-mdm/internal/version"
 )
@@ -102,8 +103,8 @@ func main() {
 			err = agent.ErrNotEnrolled
 		}
 		if err == nil {
-			fmt.Printf("device_id:  %s\ntenant_id:  %s\nserver:     %s\ngateway:    %s\nroot_key:   %s\n",
-				e.DeviceID, e.TenantID, e.ServerURL, e.GatewayURL, signing.KeyID(e.RootPublic))
+			fmt.Printf("device_id:  %s\ntenant_id:  %s\nserver:     %s\ngateway:    %s\nroot_key:   %s\ncrypto:     %s\n",
+				e.DeviceID, e.TenantID, e.ServerURL, e.GatewayURL, signing.KeyID(e.RootPublic), pki.FIPSState())
 		}
 	case "policy":
 		err = runPolicy(ctx, *stateDir, flag.Args()[1:])

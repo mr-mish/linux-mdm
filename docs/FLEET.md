@@ -8,7 +8,7 @@ Pick one always-on machine with Docker and the Compose plugin (`docker compose v
 
 ```sh
 git clone https://github.com/mr-mish/linux-mdm && cd linux-mdm
-make build                                   # needs Go 1.24+, for mdmctl
+make build                                   # needs Go 1.27.5+, for mdmctl
 bin/mdmctl keys init --out deploy/keys       # then copy deploy/keys/root somewhere offline
 sudo chown -R 65532:65532 deploy/keys/server # the server container runs as uid 65532
 

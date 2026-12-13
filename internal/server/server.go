@@ -18,6 +18,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -136,9 +137,11 @@ func New(cfg Config) (*Server, error) {
 	}
 	s := &Server{cfg: cfg, log: cfg.Logger, hub: newHub()}
 	s.tlsCfg = &tls.Config{
-		MinVersion:   tls.VersionTLS12,
-		Certificates: []tls.Certificate{serverCert},
-		ClientCAs:    cfg.CA.Pool(),
+		// TLS 1.3 only, with post-quantum key exchange (see pki.ServerCurves).
+		MinVersion:       tls.VersionTLS13,
+		CurvePreferences: slices.Clone(pki.ServerCurves),
+		Certificates:     []tls.Certificate{serverCert},
+		ClientCAs:        cfg.CA.Pool(),
 		// Enrollment happens before the device has a certificate, so
 		// client certs are optional at the TLS layer and required by
 		// the gateway handler.

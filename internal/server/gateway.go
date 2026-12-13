@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"net/http"
 	"sync"
@@ -10,6 +11,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 
+	"github.com/mr-mish/linux-mdm/internal/pki"
 	"github.com/mr-mish/linux-mdm/internal/protocol"
 	"github.com/mr-mish/linux-mdm/internal/store"
 )
@@ -169,6 +171,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	}
 	d.Hostname, d.OSID, d.OSVersion, d.OSPretty = hello.Device.Hostname, hello.Device.OSID, hello.Device.OSVersion, hello.Device.OSPretty
 	d.Kernel, d.Arch, d.AgentVersion, d.MachineID = hello.Device.Kernel, hello.Device.Arch, hello.Device.AgentVersion, hello.Device.MachineID
+	d.Crypto = connCrypto(r.TLS, hello.Device)
 	if err := s.cfg.Store.UpdateDeviceInfo(ctx, d); err != nil {
 		log.Error("update device info", "err", err)
 	}
@@ -240,4 +243,23 @@ func (s *Server) touch(ctx context.Context, id string) {
 func (s *Server) sendError(ctx context.Context, ws *websocket.Conn, code, msg string) { // only before the conn is shared
 	env, _ := protocol.NewEnvelope(protocol.TypeError, protocol.Error{Code: code, Message: msg})
 	_ = wsjson.Write(ctx, ws, env)
+}
+
+// connCrypto describes how a device connection is secured.
+func connCrypto(cs *tls.ConnectionState, info protocol.DeviceInfo) store.CryptoPosture {
+	now := time.Now().UTC()
+	p := store.CryptoPosture{FIPSMode: info.FIPSMode, FIPSModule: info.FIPSModule, SeenAt: &now}
+	if cs == nil {
+		return p
+	}
+	p.TLSVersion = tls.VersionName(cs.Version)
+	p.TLSCipher = tls.CipherSuiteName(cs.CipherSuite)
+	if cs.CurveID != 0 {
+		p.TLSGroup = cs.CurveID.String()
+		p.PostQuantum = pki.PostQuantum(cs.CurveID)
+	}
+	if len(cs.PeerCertificates) > 0 {
+		p.CertAlgorithm = pki.KeyAlgorithm(cs.PeerCertificates[0])
+	}
+	return p
 }

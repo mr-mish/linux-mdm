@@ -117,7 +117,17 @@ func startDevice(t *testing.T, ctx context.Context, enrollNode, connectNode *env
 	d := &device{id: enr.DeviceID, plugin: vp, engine: eng, dir: dir, locks: &atomic.Int32{}, runErr: make(chan error, 1)}
 	a := &agent.Agent{ID: id, Info: info(host, "debian", "arm64"), Log: log, Engine: eng, MaxBackoff: 200 * time.Millisecond,
 		Dir: dir, Lock: func(context.Context) error { d.locks.Add(1); return nil }}
-	go func() { d.runErr <- a.Run(ctx) }()
+	stopped := make(chan struct{})
+	go func() { d.runErr <- a.Run(ctx); close(stopped) }()
+	// The agent writes into dir until it stops; wait for that before the
+	// temporary directory is removed (cleanups run last-in first-out, after
+	// the test's deferred cancel).
+	t.Cleanup(func() {
+		select {
+		case <-stopped:
+		case <-time.After(5 * time.Second):
+		}
+	})
 	return d
 }
 

@@ -29,32 +29,31 @@ import (
 // contains a CA certificate with the pinned SHA-256 fingerprint and the
 // leaf verifies against that CA for the expected host name.
 func pinnedTLS(serverName, fingerprint string) *tls.Config {
-	return &tls.Config{
-		MinVersion:         tls.VersionTLS12,
-		InsecureSkipVerify: true, // replaced by VerifyPeerCertificate below
-		VerifyPeerCertificate: func(raw [][]byte, _ [][]*x509.Certificate) error {
-			var certs []*x509.Certificate
-			for _, r := range raw {
-				c, err := x509.ParseCertificate(r)
-				if err != nil {
-					return err
-				}
-				certs = append(certs, c)
+	cfg := pki.ClientTLS(nil)
+	cfg.InsecureSkipVerify = true // replaced by VerifyPeerCertificate below
+	cfg.VerifyPeerCertificate = func(raw [][]byte, _ [][]*x509.Certificate) error {
+		var certs []*x509.Certificate
+		for _, r := range raw {
+			c, err := x509.ParseCertificate(r)
+			if err != nil {
+				return err
 			}
-			if len(certs) == 0 {
-				return errors.New("server sent no certificate")
+			certs = append(certs, c)
+		}
+		if len(certs) == 0 {
+			return errors.New("server sent no certificate")
+		}
+		for _, c := range certs {
+			if c.IsCA && strings.EqualFold(pki.Fingerprint(c), fingerprint) {
+				pool := x509.NewCertPool()
+				pool.AddCert(c)
+				_, err := certs[0].Verify(x509.VerifyOptions{Roots: pool, DNSName: serverName})
+				return err
 			}
-			for _, c := range certs {
-				if c.IsCA && strings.EqualFold(pki.Fingerprint(c), fingerprint) {
-					pool := x509.NewCertPool()
-					pool.AddCert(c)
-					_, err := certs[0].Verify(x509.VerifyOptions{Roots: pool, DNSName: serverName})
-					return err
-				}
-			}
-			return errors.New("server CA does not match the fingerprint in the enrollment string")
-		},
+		}
+		return errors.New("server CA does not match the fingerprint in the enrollment string")
 	}
+	return cfg
 }
 
 // Enroll enrolls this device using an enrollment string and writes the

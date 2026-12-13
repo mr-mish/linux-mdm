@@ -3,6 +3,9 @@
 # the server ships (see docs/UPGRADE.md).
 VERSION ?= $(shell cat VERSION)
 PKG_VERSION ?= $(VERSION)
+# Every binary uses the FIPS 140-3 validated Go Cryptographic Module
+# v1.26.0 (CMVP #5581) and starts in FIPS 140-3 mode. Needs Go 1.27.5+.
+export GOFIPS140 ?= v1.26.0
 LDFLAGS := -s -w -X github.com/mr-mish/linux-mdm/internal/version.Version=$(VERSION)
 ARCHES  := amd64 arm64
 

@@ -185,8 +185,26 @@ useCatalog()
           <dt>Kernel</dt><dd class="mono">{{ d.kernel || '—' }}</dd>
           <dt>Architecture</dt><dd>{{ d.arch }}</dd>
           <dt>Agent</dt><dd class="mono">{{ d.agent_version }} <span v-if="d.agent_manual_update" class="badge warn" title="This agent is too old to update itself. Run the install command on the device once more; any enrollment string from this server works.">reinstall to update</span><span v-else-if="d.agent_outdated" class="badge warn">update available</span></dd>
+          <dt>Connection</dt>
+          <dd>
+            <template v-if="d.crypto?.seen_at">
+              <span class="mono">{{ d.crypto.tls_version }} · {{ d.crypto.tls_group || 'unknown group' }} · {{ d.crypto.tls_cipher }}</span>
+              <span v-if="d.crypto.post_quantum" class="badge ok" title="The key exchange uses ML-KEM, which resists a quantum attacker.">post-quantum</span>
+              <span v-else class="badge warn" title="The key exchange is classical only. Update the agent.">classical</span>
+            </template>
+            <template v-else>Not recorded yet; shows after the next connection</template>
+          </dd>
+          <dt>Crypto module</dt>
+          <dd>
+            <template v-if="d.crypto?.fips_module">
+              <span class="mono">Go Cryptographic Module {{ d.crypto.fips_module }}</span>
+              <span v-if="d.crypto.fips_mode" class="badge ok">FIPS 140-3 mode</span>
+              <span v-else class="badge warn">FIPS mode off</span>
+            </template>
+            <template v-else>Not reported (agent before 0.12.0)</template>
+          </dd>
           <dt>Device ID</dt><dd class="mono">{{ d.id }}</dd>
-          <dt>Certificate</dt><dd class="mono">{{ d.cert_serial }}</dd>
+          <dt>Certificate</dt><dd class="mono">{{ d.cert_serial }}<template v-if="d.crypto?.cert_algorithm"> · {{ d.crypto.cert_algorithm }}</template></dd>
           <dt>Enrolled</dt><dd>{{ when(d.enrolled_at) }}</dd>
           <dt>Groups</dt>
           <dd>
