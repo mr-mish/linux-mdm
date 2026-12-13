@@ -84,7 +84,8 @@ device shows the last user, and an unassigned device suggests the
 directory user it matches (same user name, or the part of the user name
 or email before `@`; root and deprovisioned users never match). With the
 `auto_assign` setting on, an unassigned device is given to that user as
-soon as they log in. Both fields work in smart groups.
+soon as they log in; turning the setting on also assigns the unassigned
+devices that already reported a matching login. Both fields work in smart groups.
 
 They also report the hardware serial (`device.serial`): DMI on PCs and
 VMs, the device tree on a Raspberry Pi. Placeholders such as "To Be
