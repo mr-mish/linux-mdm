@@ -77,6 +77,8 @@ var deviceFields = map[string]string{
 	"device.serial":        groups.TypeString,
 	"device.needs_review":  groups.TypeBool,
 	"device.lost":          groups.TypeBool,
+	"login.users":          groups.TypeString,
+	"login.last_user":      groups.TypeString,
 }
 
 // itemText turns a status item's JSON value into text for criteria.

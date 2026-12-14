@@ -27,7 +27,27 @@ export interface Device {
   user?: DeviceOwner | null
   // How the device's last connection was secured.
   crypto?: CryptoPosture
+  // Lifecycle state, computed by the server.
+  state: DeviceState
+  serial?: string
+  ownership: Ownership
+  asset_tag?: string
+  lost_at?: string | null
+  lost_message?: string
+  lost_phone?: string
+  // Set when something about the device needs a person to look at it.
+  review_reason?: string
+  // The newer record of the same machine, after a re-enrollment.
+  replaced_by?: string
+  prestage_id?: string
+  // The user the agent last saw log in, and the console user it matches.
+  last_user?: string
+  suggested_user?: DeviceOwner | null
 }
+
+export type DeviceState = 'prestaged' | 'enrolled' | 'inactive' | 'lost' | 'revoked' | 'retired' | 'replaced'
+export type Ownership = 'company' | 'personal' | 'shared'
+export type UserState = 'invited' | 'active' | 'suspended' | 'deprovisioned'
 
 export interface CryptoPosture {
   tls_version?: string
@@ -48,6 +68,7 @@ export interface DeviceOwner {
   display_name: string
   email: string
   active: boolean
+  state?: UserState
 }
 
 export type Role = '' | 'viewer' | 'operator' | 'admin'
@@ -81,6 +102,68 @@ export interface User {
   effective_role: Role
   has_password: boolean
   devices: string[]
+  state: UserState
+  deprovisioned_at?: string | null
+  // Deleted in the identity provider (SCIM); kept for its history.
+  idp_deleted?: boolean
+  // The invite link, only in the response that created the user.
+  invite?: Invite
+}
+
+export interface Invite {
+  url: string
+  token: string
+  expires_at: string
+}
+
+export interface LifecycleSettings {
+  inactive_days: number
+  offboarding: 'none' | 'flag' | 'lost_mode' | 'retire'
+  lost_message: string
+  lost_phone: string
+  reenroll_keep_user: boolean
+  auto_assign: boolean
+}
+
+export interface Prestage {
+  id: string
+  serial: string
+  machine_id: string
+  hostname: string
+  user_id: string
+  ownership: Ownership
+  asset_tag: string
+  groups: string[] | null
+  note: string
+  created_at: string
+  claimed_by?: string
+  claimed_at?: string | null
+  state: 'prestaged' | 'enrolled'
+  owner?: DeviceOwner
+}
+
+export interface PrestageRequest {
+  serial: string
+  machine_id: string
+  hostname: string
+  // A user ID, user name or email.
+  user: string
+  ownership: Ownership
+  asset_tag: string
+  groups: string[]
+  note: string
+}
+
+export interface ImportResult {
+  dry_run: boolean
+  done: number
+  failed: number
+  rows: { line: number; ok: boolean; error?: string; result?: string }[]
+}
+
+export interface Timeline {
+  records?: string[]
+  events: AuditEntry[]
 }
 
 export interface UserRequest {
@@ -94,6 +177,7 @@ export interface UserRequest {
   active: boolean
   role: Role
   password?: string
+  invite?: boolean
 }
 
 export interface UserGroup {
@@ -145,7 +229,7 @@ export interface DeviceStatus {
 export interface Command {
   id: string
   device_id: string
-  action: 'lock' | 'reenroll' | 'retire' | 'update_agent'
+  action: 'lock' | 'reenroll' | 'retire' | 'update_agent' | 'lost_mode' | 'clear_lost_mode'
   // The agent version an update_agent command installs.
   version?: string
   state: 'pending' | 'sent' | 'succeeded' | 'failed' | 'cancelled'
@@ -504,8 +588,29 @@ export const api = {
   devices: () => call<Device[]>('GET', '/v1/admin/devices'),
   deviceStatus: (id: string) => call<DeviceStatus>('GET', `/v1/admin/devices/${encodeURIComponent(id)}/status`),
   commands: (id: string) => call<Command[]>('GET', `/v1/admin/devices/${encodeURIComponent(id)}/commands`),
-  action: (id: string, action: Command['action']) =>
-    call<Command>('POST', `/v1/admin/devices/${encodeURIComponent(id)}/actions`, { action }),
+  action: (id: string, action: Command['action'], extra: { message?: string; phone?: string } = {}) =>
+    call<Command>('POST', `/v1/admin/devices/${encodeURIComponent(id)}/actions`, { action, ...extra }),
+  deviceTimeline: (id: string) => call<Timeline>('GET', `/v1/admin/devices/${encodeURIComponent(id)}/timeline`),
+  setDeviceDetails: (id: string, d: { ownership?: Ownership; asset_tag?: string }) =>
+    call<Device>('PUT', `/v1/admin/devices/${encodeURIComponent(id)}/details`, d),
+  clearReview: (id: string) => call<void>('DELETE', `/v1/admin/devices/${encodeURIComponent(id)}/review`),
+  deleteDevice: (id: string) => call<void>('DELETE', `/v1/admin/devices/${encodeURIComponent(id)}`),
+  lifecycle: () => call<LifecycleSettings>('GET', '/v1/admin/settings/lifecycle'),
+  putLifecycle: (l: Partial<LifecycleSettings>) => call<LifecycleSettings>('PUT', '/v1/admin/settings/lifecycle', l),
+  prestages: () => call<Prestage[]>('GET', '/v1/admin/prestage'),
+  createPrestage: (p: PrestageRequest) => call<Prestage>('POST', '/v1/admin/prestage', p),
+  updatePrestage: (id: string, p: PrestageRequest) => call<Prestage>('PUT', `/v1/admin/prestage/${encodeURIComponent(id)}`, p),
+  deletePrestage: (id: string) => call<void>('DELETE', `/v1/admin/prestage/${encodeURIComponent(id)}`),
+  importPrestage: (csv: string, dry_run: boolean) => call<ImportResult>('POST', '/v1/admin/prestage/import', { csv, dry_run }),
+  importAssignments: (csv: string, dry_run: boolean) =>
+    call<ImportResult>('POST', '/v1/admin/assignments/import', { csv, dry_run }),
+  inviteUser: (id: string) => call<Invite>('POST', `/v1/admin/users/${encodeURIComponent(id)}/invite`),
+  suspendUser: (id: string) => call<User>('POST', `/v1/admin/users/${encodeURIComponent(id)}/suspend`),
+  activateUser: (id: string) => call<User>('POST', `/v1/admin/users/${encodeURIComponent(id)}/activate`),
+  deprovisionUser: (id: string) => call<User>('POST', `/v1/admin/users/${encodeURIComponent(id)}/deprovision`),
+  userTimeline: (id: string) => call<Timeline>('GET', `/v1/admin/users/${encodeURIComponent(id)}/timeline`),
+  acceptInvite: (token: string, password: string) =>
+    call<{ token?: string; expires_at?: string; principal: Principal }>('POST', '/v1/auth/invite', { token, password }, null),
   versions: () => call<Versions>('GET', '/v1/admin/versions'),
   setAutoUpdate: (on: boolean) => call<{ auto_update: boolean }>('PUT', '/v1/admin/settings/agent-updates', { auto_update: on }),
   updateAgents: () => call<{ queued: number; version: string }>('POST', '/v1/admin/agent-updates'),

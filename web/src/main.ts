@@ -17,7 +17,12 @@ import PolicyEditor from './views/PolicyEditor.vue'
 import Users from './views/Users.vue'
 import UserEditor from './views/UserEditor.vue'
 import Account from './views/Account.vue'
+import Lifecycle from './views/Lifecycle.vue'
+import { inviteToken } from './session'
 import './style.css'
+
+const invite = location.hash.match(/^#\/invite\/([A-Za-z0-9_-]+)/)
+if (invite) inviteToken.value = invite[1]
 
 const router = createRouter({
   history: createWebHashHistory(),
@@ -44,6 +49,8 @@ const router = createRouter({
     { path: '/users/new', component: UserEditor },
     { path: '/users/:id', component: UserEditor, props: true },
     { path: '/account', component: Account },
+    { path: '/lifecycle', component: Lifecycle },
+    { path: '/invite/:token', redirect: '/devices' },
     { path: '/audit', component: Audit },
   ],
 })

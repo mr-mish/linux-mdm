@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -17,6 +18,7 @@ import (
 	"github.com/mr-mish/linux-mdm/internal/protocol"
 	"github.com/mr-mish/linux-mdm/internal/server"
 	"github.com/mr-mish/linux-mdm/internal/signing"
+	"github.com/mr-mish/linux-mdm/internal/sys"
 )
 
 // valuePlugin is a fake domain whose host state is a single string.
@@ -88,7 +90,12 @@ type device struct {
 	dir    string
 	locks  *atomic.Int32
 	runErr chan error
+	// host is the fake host Lost mode acts on.
+	host *sys.Fake
 }
+
+// lastUsers sets the login.last_user a test device reports, by hostname.
+var lastUsers sync.Map
 
 // startDevice enrolls through enrollNode and connects to connectNode.
 func startDevice(t *testing.T, ctx context.Context, enrollNode, connectNode *env, host string) *device {
@@ -121,16 +128,27 @@ func runDevice(t *testing.T, ctx context.Context, dir, deviceID string, connectN
 		DeviceID: deviceID,
 		Verifier: verifier,
 		Plugins:  map[string]plugin.Plugin{vp.Domain(): vp},
-		Facts:    func() map[string]any { return map[string]any{"os.id": "debian"} },
+		Facts: func() map[string]any {
+			m := map[string]any{"os.id": "debian"}
+			if u, ok := lastUsers.Load(host); ok {
+				m["login.last_user"] = u
+			}
+			return m
+		},
 		Interval: time.Hour,
 		Log:      log,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := &device{id: deviceID, plugin: vp, engine: eng, dir: dir, locks: &atomic.Int32{}, runErr: make(chan error, 1)}
+	fake := sys.NewFake(t, "loginctl")
+	if err := os.MkdirAll(fake.Path("/etc"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	d := &device{id: deviceID, plugin: vp, engine: eng, dir: dir, locks: &atomic.Int32{}, runErr: make(chan error, 1), host: fake}
 	a := &agent.Agent{ID: id, Info: info(host, "debian", "arm64"), Log: log, Engine: eng, MaxBackoff: 200 * time.Millisecond,
-		Dir: dir, Lock: func(context.Context) error { d.locks.Add(1); return nil }}
+		Dir: dir, Lock: func(context.Context) error { d.locks.Add(1); return nil },
+		Lost: &agent.LostMode{Host: fake, Dir: dir, Log: log, Every: 50 * time.Millisecond}}
 	stopped := make(chan struct{})
 	go func() { d.runErr <- a.Run(ctx); close(stopped) }()
 	// The agent writes into dir until it stops; wait for that before the

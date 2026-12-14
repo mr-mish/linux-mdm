@@ -44,6 +44,8 @@ type Agent struct {
 	Control bool
 	// Updater installs agent packages (remote "update_agent" action).
 	Updater *Updater
+	// Lost enforces Lost mode (remote "lost_mode" action).
+	Lost *LostMode
 
 	idMu sync.RWMutex // guards ID.TLSCert, replaced by re-enrollment
 }
@@ -72,6 +74,9 @@ func (a *Agent) Run(ctx context.Context) error {
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	if a.Lost != nil {
+		go a.Lost.Run(ctx)
+	}
 	if a.Engine != nil {
 		go a.Engine.Run(ctx)
 		if a.Control {

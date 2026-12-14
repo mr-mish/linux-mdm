@@ -35,7 +35,7 @@ lifecycles (see docs/LIFECYCLE.md):
   users history USER
   lifecycle show
   lifecycle set [--inactive-days N] [--offboarding none|flag|lost_mode|retire] [--lost-message TEXT]
-                [--lost-phone NUMBER] [--reenroll-keep-user true|false]
+                [--lost-phone NUMBER] [--reenroll-keep-user true|false] [--auto-assign true|false]
 `
 
 // lifecycleCommand runs a lifecycle command and reports whether it knew it.
@@ -163,6 +163,7 @@ func lifecycleCommand(cmd, sub string, args []string) bool {
 		msg := fs.String("lost-message", "\x00", "default Lost mode message")
 		phone := fs.String("lost-phone", "\x00", "default Lost mode phone number")
 		keep := fs.String("reenroll-keep-user", "", "true or false")
+		auto := fs.String("auto-assign", "", "true or false")
 		fs.Parse(args)
 		body := map[string]any{}
 		if *days >= 0 {
@@ -183,6 +184,13 @@ func lifecycleCommand(cmd, sub string, args []string) bool {
 			body["reenroll_keep_user"] = *keep == "true"
 		default:
 			die("--reenroll-keep-user must be true or false")
+		}
+		switch *auto {
+		case "":
+		case "true", "false":
+			body["auto_assign"] = *auto == "true"
+		default:
+			die("--auto-assign must be true or false")
 		}
 		var l server.LifecycleSettings
 		call("PUT", "/v1/admin/settings/lifecycle", body, &l)
@@ -273,6 +281,6 @@ func printTimeline(tl server.TimelineView) {
 }
 
 func printLifecycle(l server.LifecycleSettings) {
-	fmt.Printf("inactive after:      %d days (0 = off)\noffboarding:         %s\nlost message:        %s\nlost phone:          %s\nre-enroll keeps user: %v\n",
-		l.InactiveDays, l.Offboarding, l.LostMessage, l.LostPhone, l.ReenrollKeepUser)
+	fmt.Printf("inactive after:       %d days (0 = off)\noffboarding:          %s\nlost message:         %s\nlost phone:           %s\nre-enroll keeps user: %v\nauto-assign:          %v\n",
+		l.InactiveDays, l.Offboarding, l.LostMessage, l.LostPhone, l.ReenrollKeepUser, l.AutoAssign)
 }

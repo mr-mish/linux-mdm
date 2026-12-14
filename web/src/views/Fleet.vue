@@ -16,8 +16,8 @@ const { error, loading } = usePoll(async () => {
 })
 
 // Agent updates: devices on an older agent than the server ships.
-const outdated = computed(() => active.value.filter((d) => d.agent_outdated && !d.agent_manual_update))
-const manual = computed(() => active.value.filter((d) => d.agent_manual_update))
+const outdated = computed(() => all.value.filter((d) => d.agent_outdated && !d.agent_manual_update))
+const manual = computed(() => all.value.filter((d) => d.agent_manual_update))
 const updateBusy = ref(false)
 const updateNotice = ref('')
 const updateError = ref('')
@@ -46,17 +46,37 @@ async function toggleAuto() {
   }
 }
 
-const active = computed(() => devices.value.filter((d) => !d.revoked_at))
-const inactive = computed(() => devices.value.filter((d) => d.revoked_at))
-const online = computed(() => active.value.filter((d) => d.online).length)
+// Managed devices are those not revoked, retired or replaced.
+const managed = (d: Device) => !['revoked', 'retired', 'replaced'].includes(d.state)
+const all = computed(() => devices.value.filter(managed))
+const inactive = computed(() => devices.value.filter((d) => !managed(d)))
+
+// Lifecycle filter over the managed list.
+type Filter = 'all' | 'lost' | 'inactive' | 'review' | 'unassigned'
+const filter = ref<Filter>('all')
+const counts = computed(() => ({
+  lost: all.value.filter((d) => d.state === 'lost').length,
+  inactive: all.value.filter((d) => d.state === 'inactive').length,
+  review: all.value.filter((d) => d.review_reason).length,
+  unassigned: all.value.filter((d) => !d.user).length,
+}))
+const active = computed(() => {
+  switch (filter.value) {
+    case 'lost': return all.value.filter((d) => d.state === 'lost')
+    case 'inactive': return all.value.filter((d) => d.state === 'inactive')
+    case 'review': return all.value.filter((d) => d.review_reason)
+    case 'unassigned': return all.value.filter((d) => !d.user)
+    default: return all.value
+  }
+})
+const online = computed(() => all.value.filter((d) => d.online).length)
 const compliant = computed(
-  () => active.value.filter((d) => !d.compliance?.drifted && !d.compliance?.failed && !d.compliance?.pending).length,
+  () => all.value.filter((d) => !d.compliance?.drifted && !d.compliance?.failed && !d.compliance?.pending).length,
 )
-const attention = computed(() => active.value.filter((d) => d.compliance?.drifted || d.compliance?.failed).length)
+const attention = computed(() => all.value.filter((d) => d.compliance?.drifted || d.compliance?.failed).length)
 
 function status(d: Device) {
-  if (d.retired_at) return 'retired'
-  if (d.revoked_at) return 'revoked'
+  if (!managed(d)) return d.state
   return d.online ? 'online' : 'offline'
 }
 
@@ -116,13 +136,13 @@ function closeEnroll() {
   <div v-if="error" class="error">{{ error }}</div>
 
   <div class="tiles">
-    <div class="tile"><div class="label">Managed devices</div><div class="value">{{ active.length }}</div></div>
+    <div class="tile"><div class="label">Managed devices</div><div class="value">{{ all.length }}</div></div>
     <div class="tile"><div class="label">Online now</div><div class="value">{{ online }}</div></div>
     <div class="tile"><div class="label">Compliant</div><div class="value" style="color: var(--ok)">{{ compliant }}</div></div>
     <div class="tile"><div class="label">Need attention</div><div class="value" :style="attention ? 'color: var(--warn)' : ''">{{ attention }}</div></div>
   </div>
 
-  <div v-if="versions && active.length" class="card updates">
+  <div v-if="versions && all.length" class="card updates">
     <div>
       <h2 style="margin: 0 0 4px">Versions</h2>
       <div class="muted">
@@ -130,7 +150,7 @@ function closeEnroll() {
         agent <span class="mono">{{ versions.agent.version || 'none' }}</span>
         <template v-if="versions.agent.version">
           ·
-          <span v-if="outdated.length + manual.length" style="color: var(--warn)">{{ outdated.length + manual.length }} of {{ active.length }} devices on an older agent</span>
+          <span v-if="outdated.length + manual.length" style="color: var(--warn)">{{ outdated.length + manual.length }} of {{ all.length }} devices on an older agent</span>
           <span v-else style="color: var(--ok)">every agent is up to date</span>
         </template>
       </div>
@@ -151,6 +171,14 @@ function closeEnroll() {
     </div>
   </div>
 
+  <div v-if="all.length" class="filters">
+    <button :class="{ on: filter === 'all' }" @click="filter = 'all'">All {{ all.length }}</button>
+    <button :class="{ on: filter === 'review' }" @click="filter = 'review'">Needs review {{ counts.review }}</button>
+    <button :class="{ on: filter === 'lost' }" @click="filter = 'lost'">Lost {{ counts.lost }}</button>
+    <button :class="{ on: filter === 'inactive' }" @click="filter = 'inactive'">Inactive {{ counts.inactive }}</button>
+    <button :class="{ on: filter === 'unassigned' }" @click="filter = 'unassigned'">No user {{ counts.unassigned }}</button>
+  </div>
+
   <div class="card table-wrap" style="padding: 4px 6px">
     <table>
       <thead>
@@ -159,7 +187,11 @@ function closeEnroll() {
       <tbody>
         <tr v-for="d in active" :key="d.id" class="clickable" @click="router.push(`/devices/${d.id}`)">
           <td><span class="dot" :class="{ on: d.online }" :title="status(d)" /></td>
-          <td><strong>{{ d.hostname }}</strong><div class="muted mono">{{ d.id }}</div><div v-if="d.user" class="muted small">{{ d.user.display_name || d.user.user_name }}</div></td>
+          <td><strong>{{ d.hostname }}</strong><div class="muted mono">{{ d.id }}</div><div v-if="d.user" class="muted small">{{ d.user.display_name || d.user.user_name }}</div>
+            <div v-if="d.state !== 'enrolled' || d.review_reason" class="chips" style="margin-top: 3px">
+              <StateBadge v-if="d.state !== 'enrolled'" :state="d.state" />
+              <span v-if="d.review_reason" class="badge warn" :title="d.review_reason">needs review</span>
+            </div></td>
           <td>{{ d.os_pretty_name }}</td>
           <td>{{ d.arch }}</td>
           <td>
@@ -177,7 +209,8 @@ function closeEnroll() {
           </td>
           <td>{{ d.online ? 'now' : ago(d.last_seen_at) }}</td>
         </tr>
-        <tr v-if="!loading && !active.length"><td colspan="7" class="empty">No devices yet. Use “Enroll a device” to add the first one.</td></tr>
+        <tr v-if="!loading && !all.length"><td colspan="7" class="empty">No devices yet. Use “Enroll a device” to add the first one.</td></tr>
+        <tr v-else-if="!loading && !active.length"><td colspan="7" class="empty">No devices match this filter.</td></tr>
       </tbody>
     </table>
   </div>
@@ -190,7 +223,7 @@ function closeEnroll() {
           <td>{{ d.hostname }} <span class="muted mono">{{ d.id }}</span></td>
           <td>{{ d.os_pretty_name }}</td>
           <td><StateBadge :state="status(d)" /></td>
-          <td>{{ ago(d.retired_at ?? d.revoked_at) }}</td>
+          <td>{{ d.state === 'replaced' ? 're-enrolled' : ago(d.retired_at ?? d.revoked_at) }}</td>
         </tr>
       </tbody>
     </table>
@@ -222,5 +255,7 @@ function closeEnroll() {
 <style scoped>
 .updates { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; }
 .updates .actions { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.filters { display: flex; gap: 6px; flex-wrap: wrap; margin: 0 0 10px; }
+.filters button.on { background: var(--accent); color: var(--accent-text); border-color: transparent; }
 .auto { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; white-space: nowrap; }
 </style>

@@ -69,7 +69,34 @@ func Collect() protocol.DeviceInfo {
 		Arch:         runtime.GOARCH,
 		AgentVersion: version.Version,
 		MachineID:    readTrim("/etc/machine-id"),
+		Serial:       Serial(),
 	}
+}
+
+// Serial returns the hardware serial number: DMI's product serial on PCs
+// and VMs (readable by root), the device tree's on a Raspberry Pi, or ""
+// when the machine reports none or a placeholder.
+func Serial() string {
+	for _, p := range []string{"/sys/class/dmi/id/product_serial", "/sys/firmware/devicetree/base/serial-number"} {
+		if s := CleanSerial(readTrim(p)); s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+// CleanSerial drops NUL bytes and the placeholders firmware fills in when
+// a vendor set no serial.
+func CleanSerial(s string) string {
+	s = strings.TrimSpace(strings.Trim(s, "\x00"))
+	l := strings.ToLower(s)
+	switch {
+	case s == "", strings.Trim(s, "0") == "", strings.Trim(l, "x") == "",
+		strings.Contains(l, "to be filled"), strings.Contains(l, "default string"), strings.Contains(l, "not specified"),
+		strings.Contains(l, "system serial number"), strings.Contains(l, "not applicable"), l == "none", l == "n/a", l == "123456789":
+		return ""
+	}
+	return s
 }
 
 // Family returns "debian" or "fedora" for the distro families linux-mdm

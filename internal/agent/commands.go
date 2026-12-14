@@ -139,10 +139,34 @@ func (a *Agent) handleCommand(ctx context.Context, ws *websocket.Conn, raw json.
 		a.Log.Info("re-enrolled with a new device certificate")
 		return errReconnect
 
+	case protocol.ActionLostMode, protocol.ActionClearLostMode:
+		res := protocol.CommandResult{ID: c.ID, State: cmdSucceeded}
+		switch {
+		case a.Lost == nil:
+			res.State, res.Detail = cmdFailed, "Lost mode is not supported by this agent"
+		case c.Action == protocol.ActionLostMode:
+			res.Detail = "Lost mode on: sessions locked, new logins refused"
+			if err := a.Lost.Enable(ctx, c.LostMessage, c.LostPhone); err != nil {
+				res.State, res.Detail = cmdFailed, err.Error()
+			}
+		default:
+			res.Detail = "Lost mode off"
+			if err := a.Lost.Disable(); err != nil {
+				res.State, res.Detail = cmdFailed, err.Error()
+			}
+		}
+		a.recordDone(res)
+		return send(ctx, ws, protocol.TypeCommandResult, res)
+
 	case "retire":
 		var failed []string
 		if a.Engine != nil {
 			failed = a.Engine.Retire(ctx)
+		}
+		if a.Lost != nil {
+			if err := a.Lost.Disable(); err != nil {
+				failed = append(failed, "lost mode: "+err.Error())
+			}
 		}
 		res := protocol.CommandResult{ID: c.ID, State: cmdSucceeded, Detail: "managed configuration removed"}
 		if len(failed) > 0 {
