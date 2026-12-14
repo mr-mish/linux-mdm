@@ -176,6 +176,12 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	if err := s.cfg.Store.UpdateDeviceInfo(ctx, d); err != nil {
 		log.Error("update device info", "err", err)
 	}
+	if s.cryptoProfile(ctx) == CryptoCNSA2 {
+		if gaps := cnsaGaps(d.Crypto); len(gaps) > 0 {
+			s.refuseCNSA2(ctx, ws, r, d, gaps)
+			return
+		}
+	}
 	s.touch(ctx, deviceID)
 	s.refreshGroups(ctx, deviceID)
 

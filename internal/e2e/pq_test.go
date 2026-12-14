@@ -257,12 +257,23 @@ func TestPQEnrollmentGetsMLDSACert(t *testing.T) {
 	waitCrypto(t, e, d.id, "ML-DSA-87", "ML-DSA-87")
 
 	// A re-enroll command keeps it on ML-DSA-87.
+	serialBefore := id.TLSCert.Leaf.SerialNumber.Text(16)
 	if c := e.waitCommand(t, d.id, e.action(t, d.id, store.ActionReenroll).ID); c.State != store.CmdSucceeded {
 		t.Fatalf("reenroll: %+v", c)
 	}
-	id, err = agent.LoadIdentity(d.dir)
-	if err != nil || pki.KeyAlgorithm(id.TLSCert.Leaf) != "ML-DSA-87" || !sh.pqca.Issued(id.TLSCert.Leaf) {
-		t.Fatalf("identity after reenroll: %v", err)
+	// The server marks the command done before the agent has written its
+	// new key and certificate, so wait for both files.
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		id, err = agent.LoadIdentity(d.dir)
+		if err == nil && sh.pqca.Issued(id.TLSCert.Leaf) && id.TLSCert.Leaf.SerialNumber.Text(16) != serialBefore {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("identity after reenroll: %v", err)
+		}
+	}
+	if pki.KeyAlgorithm(id.TLSCert.Leaf) != "ML-DSA-87" {
+		t.Fatalf("re-enrolled with %s", pki.KeyAlgorithm(id.TLSCert.Leaf))
 	}
 	time.Sleep(2500 * time.Millisecond)
 	e.waitOnline(t, d.id, true)

@@ -18,6 +18,7 @@ import Users from './views/Users.vue'
 import UserEditor from './views/UserEditor.vue'
 import Account from './views/Account.vue'
 import Lifecycle from './views/Lifecycle.vue'
+import Security from './views/Security.vue'
 import { inviteToken } from './session'
 import './style.css'
 
@@ -50,6 +51,7 @@ const router = createRouter({
     { path: '/users/:id', component: UserEditor, props: true },
     { path: '/account', component: Account },
     { path: '/lifecycle', component: Lifecycle },
+    { path: '/security', component: Security },
     { path: '/invite/:token', redirect: '/devices' },
     { path: '/audit', component: Audit },
   ],

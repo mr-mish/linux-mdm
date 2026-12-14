@@ -118,6 +118,41 @@ export interface Invite {
   expires_at: string
 }
 
+export type CryptoProfile = 'compatible' | 'cnsa2'
+
+export interface FIPSState {
+  enabled: boolean
+  module: string
+}
+
+export interface ServerSecurity {
+  fips: FIPSState
+  pq_ca: boolean
+  pq_ca_sha384?: string
+  pq_signing: boolean
+  pq_root_key_id?: string
+  // What the server lacks for the cnsa2 profile.
+  missing: string[]
+}
+
+export interface DeviceSecurity {
+  id: string
+  hostname: string
+  agent_version: string
+  online: boolean
+  crypto: CryptoPosture
+  // Why the device falls short of CNSA 2.0; empty = meets it.
+  gaps: string[]
+}
+
+export interface SecurityView {
+  profile: CryptoProfile
+  server: ServerSecurity
+  devices: DeviceSecurity[]
+  compliant: number
+  total: number
+}
+
 export interface LifecycleSettings {
   inactive_days: number
   offboarding: 'none' | 'flag' | 'lost_mode' | 'retire'
@@ -597,6 +632,8 @@ export const api = {
     call<Device>('PUT', `/v1/admin/devices/${encodeURIComponent(id)}/details`, d),
   clearReview: (id: string) => call<void>('DELETE', `/v1/admin/devices/${encodeURIComponent(id)}/review`),
   deleteDevice: (id: string) => call<void>('DELETE', `/v1/admin/devices/${encodeURIComponent(id)}`),
+  security: () => call<SecurityView>('GET', '/v1/admin/security'),
+  putCrypto: (profile: CryptoProfile) => call<{ profile: CryptoProfile }>('PUT', '/v1/admin/settings/crypto', { profile }),
   lifecycle: () => call<LifecycleSettings>('GET', '/v1/admin/settings/lifecycle'),
   putLifecycle: (l: Partial<LifecycleSettings>) => call<LifecycleSettings>('PUT', '/v1/admin/settings/lifecycle', l),
   prestages: () => call<Prestage[]>('GET', '/v1/admin/prestage'),
