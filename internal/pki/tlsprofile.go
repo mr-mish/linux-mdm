@@ -3,6 +3,7 @@ package pki
 import (
 	"crypto/ecdsa"
 	"crypto/fips140"
+	"crypto/mldsa"
 	"crypto/rsa"
 	"crypto/tls"
 	"crypto/x509"
@@ -48,6 +49,13 @@ func PostQuantum(id tls.CurveID) bool {
 	}
 	return false
 }
+
+// ALPNPostQuantum is the ALPN protocol an agent offers once it trusts the
+// ML-DSA-87 device CA. The server answers it with its ML-DSA-87
+// certificate chain; every other client (browsers, curl, older agents,
+// mdmctl) gets the ECDSA chain. The server never selects the protocol, so
+// a server that does not know it simply ignores it.
+const ALPNPostQuantum = "lmdm-pq/1"
 
 // ClientTLS returns the agent's TLS 1.3 client configuration: it trusts
 // roots and offers only ML-KEM-1024 key exchanges.
@@ -111,6 +119,8 @@ func KeyAlgorithm(c *x509.Certificate) string {
 		return "ECDSA " + k.Curve.Params().Name
 	case *rsa.PublicKey:
 		return fmt.Sprintf("RSA %d", k.N.BitLen())
+	case *mldsa.PublicKey:
+		return k.Parameters().String()
 	}
 	return c.PublicKeyAlgorithm.String()
 }

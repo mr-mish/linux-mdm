@@ -101,3 +101,16 @@ Servers set up with `mdmctl keys init` from 0.14.0 on have an ML-DSA-87 root fro
 3. `root-pq.key` now sits next to `root.key`. Keep it with it: `mdmctl keys rotate` uses it and refuses to rotate without it, because devices that pinned the ML-DSA-87 root reject anything signed with ed25519 only.
 
 The server log line `linux-mdm server listening` shows `signing="ed25519 + ML-DSA-87 (root …)"`. Each agent from 0.14.0 pins the new root from the next profile it receives (the root key vouches for it), and from then on requires a valid ML-DSA-87 signature on every profile and command. The console shows this per device under **Profile signing**; `mdm-agent status` shows it as `pq_root`. Agents older than 0.14.0 keep checking ed25519 only until they update.
+
+## Post-quantum certificates, 0.15.0 and later
+
+Nothing to run. On its first start, a 0.15.0 server creates an ML-DSA-87 device CA (`pq-ca.crt` and `pq-ca.key`) next to `ca.crt` in its data volume; the log line `linux-mdm server listening` shows its `pq_ca_sha384`. Back it up with the rest of the volume (`scripts/upgrade-server.sh` does).
+
+- Agents from 0.15.0 move to an ML-DSA-87 device certificate on their own the next time they connect: they make a new ML-DSA-87 key and the server certifies it over the device's existing mutual TLS connection. No re-enrollment, nothing to approve. The audit log records `device.rekeyed`.
+- From then on the agent asks for the server's ML-DSA-87 certificate chain and trusts it. Browsers, curl (`install.sh`), mdmctl and older agents keep getting the ECDSA chain from the same port.
+- New enrollment strings also carry the ML-DSA-87 CA's SHA-384 fingerprint, so a 0.15.0 agent enrolls straight onto it. Strings made before the upgrade still work; those devices re-key on their first connection.
+- The console's device page shows **Certificates** as `device ML-DSA-87 · server ML-DSA-87` once done; `mdm-agent status` shows `cert: ML-DSA-87`.
+- Behind an HTTPS proxy the agent can't ask for the ML-DSA-87 server chain on its WebSocket and gets the ECDSA one, which it still trusts. Its own certificate is ML-DSA-87 either way.
+
+The multi-tenant control plane (`mdm-control`) re-seals tenant secrets with AES-256-GCM when it starts. Console passwords move from PBKDF2-HMAC-SHA-256 to PBKDF2-HMAC-SHA-512 the next time each user signs in.
+

@@ -3,6 +3,9 @@ package e2e
 import (
 	"bytes"
 	"context"
+	"crypto/pbkdf2"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -408,4 +411,41 @@ func TestSCIMProvisioning(t *testing.T) {
 func tenantOf(t *testing.T, e *env) string {
 	t.Helper()
 	return e.shared.tenant
+}
+
+// A password hashed by a server before 0.15.0 (PBKDF2-HMAC-SHA-256) still
+// signs in, and is re-hashed with PBKDF2-HMAC-SHA-512 when it does.
+func TestLegacyPasswordRehashed(t *testing.T) {
+	e := newEnv(t)
+	yes := true
+	var u server.UserView
+	if code := e.admin(t, "POST", "/v1/admin/users", server.UserRequest{UserName: "cat", Email: "cat@example.com", Role: store.RoleAdmin, Password: "cat-password-1", Active: &yes}, &u); code != http.StatusCreated {
+		t.Fatalf("create: %d", code)
+	}
+	ctx := context.Background()
+	if got, _ := e.st.GetUser(ctx, e.shared.tenant, u.ID); !strings.HasPrefix(got.PasswordHash, "pbkdf2-sha512$210000$") {
+		t.Fatalf("new hash %q", got.PasswordHash)
+	}
+	salt := []byte("0123456789abcdef")
+	key, _ := pbkdf2.Key(sha256.New, "cat-password-1", salt, 1000, 32)
+	enc := base64.RawStdEncoding
+	legacy := "pbkdf2-sha256$1000$" + enc.EncodeToString(salt) + "$" + enc.EncodeToString(key)
+	if err := e.st.SetUserPassword(ctx, e.shared.tenant, u.ID, legacy); err != nil {
+		t.Fatal(err)
+	}
+	if _, code := e.login(t, "cat", "wrong-password-1"); code != http.StatusUnauthorized {
+		t.Fatalf("wrong password: %d", code)
+	}
+	if got, _ := e.st.GetUser(ctx, e.shared.tenant, u.ID); got.PasswordHash != legacy {
+		t.Fatal("a failed sign-in changed the hash")
+	}
+	if _, code := e.login(t, "cat", "cat-password-1"); code != http.StatusOK {
+		t.Fatalf("legacy sign-in: %d", code)
+	}
+	if got, _ := e.st.GetUser(ctx, e.shared.tenant, u.ID); !strings.HasPrefix(got.PasswordHash, "pbkdf2-sha512$") {
+		t.Fatalf("not re-hashed: %q", got.PasswordHash)
+	}
+	if _, code := e.login(t, "cat", "cat-password-1"); code != http.StatusOK {
+		t.Fatalf("sign-in after re-hash: %d", code)
+	}
 }

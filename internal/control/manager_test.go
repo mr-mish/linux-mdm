@@ -1,9 +1,12 @@
 package control
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -15,6 +18,7 @@ import (
 
 	"github.com/mr-mish/linux-mdm/internal/protocol"
 	"github.com/mr-mish/linux-mdm/internal/signing"
+	"golang.org/x/crypto/chacha20poly1305"
 )
 
 const testMasterKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=" // 32 bytes
@@ -276,4 +280,48 @@ func TestSealerBindsTenant(t *testing.T) {
 		t.Fatalf("%v %+v", err, got)
 	}
 	_ = signing.KeyID
+}
+
+// sealLegacy seals the way control planes before 0.15.0 did.
+func sealLegacy(t *testing.T, slug string, sec *Secrets) []byte {
+	t.Helper()
+	key, _ := base64.StdEncoding.DecodeString(testMasterKey)
+	aead, _ := chacha20poly1305.NewX(key)
+	plain, _ := json.Marshal(sec)
+	nonce := make([]byte, aead.NonceSize())
+	rand.Read(nonce)
+	return aead.Seal(nonce, nonce, plain, []byte("tenant:"+slug))
+}
+
+// New secrets are AES-256-GCM; old XChaCha20-Poly1305 ones still open and
+// are re-sealed when the control plane starts.
+func TestSealerAES256AndLegacy(t *testing.T) {
+	s, _ := NewSealer(testMasterKey)
+	sealed, _ := s.Seal("acme", &Secrets{AdminToken: "x"})
+	if !bytes.HasPrefix(sealed, sealedV2) || s.Legacy("acme", sealed) {
+		t.Fatal("new secrets are not AES-256-GCM")
+	}
+	old := sealLegacy(t, "acme", &Secrets{AdminToken: "old"})
+	got, err := s.Open("acme", old)
+	if err != nil || got.AdminToken != "old" || !s.Legacy("acme", old) {
+		t.Fatalf("legacy secrets: %v %+v", err, got)
+	}
+	if _, err := s.Open("globex", old); err == nil {
+		t.Fatal("legacy secrets opened under another tenant")
+	}
+
+	m, _, _ := newManager(t)
+	if _, err := m.Create(context.Background(), CreateRequest{Slug: "acme", Name: "Acme"}); err != nil {
+		t.Fatal(err)
+	}
+	waitIdle(t, m, "acme")
+	m.Store.Update("acme", func(tn *Tenant) error { tn.Sealed = sealLegacy(t, "acme", &Secrets{AdminToken: "kept"}); return nil })
+	m.Recover()
+	tn, _ := m.Store.Get("acme")
+	if !bytes.HasPrefix(tn.Sealed, sealedV2) {
+		t.Fatal("legacy secrets not re-sealed")
+	}
+	if sec, err := m.Sealer.Open("acme", tn.Sealed); err != nil || sec.AdminToken != "kept" {
+		t.Fatalf("re-sealed secrets: %v %+v", err, sec)
+	}
 }

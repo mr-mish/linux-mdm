@@ -59,6 +59,8 @@ export interface CryptoPosture {
   fips_module?: string
   // The ML-DSA-87 root the agent has pinned; empty = ed25519 only.
   pq_root_key_id?: string
+  // Server certificate key algorithm as the agent saw it (agents 0.15.0+).
+  server_cert_algorithm?: string
   seen_at?: string | null
 }
 

@@ -42,6 +42,10 @@ type Config struct {
 	AdminToken string
 	Store      store.Store
 	CA         *pki.CA
+	// PQCA, if set, is the ML-DSA-87 device CA. Devices that ask for it
+	// (see pki.ALPNPostQuantum) get an ML-DSA-87 server chain, and
+	// ML-DSA-87 device keys get certificates from it.
+	PQCA *pki.CA
 	// Signer holds the online signing key and its root-issued cert.
 	Signer *signing.Signer
 	// RootPublic is the tenant root public key handed to devices at
@@ -147,13 +151,33 @@ func New(cfg Config) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	clientCAs := cfg.CA.Pool()
+	var pqCert *tls.Certificate
+	if cfg.PQCA != nil {
+		if !cfg.PQCA.PostQuantum() {
+			return nil, errors.New("the post-quantum device CA must use ML-DSA")
+		}
+		c, err := cfg.PQCA.IssueServerCert(hosts, 2*365*24*time.Hour)
+		if err != nil {
+			return nil, err
+		}
+		pqCert = &c
+		clientCAs.AddCert(cfg.PQCA.Cert)
+	}
 	s := &Server{cfg: cfg, log: cfg.Logger, hub: newHub()}
 	s.tlsCfg = &tls.Config{
 		// TLS 1.3 only, with post-quantum key exchange (see pki.ServerCurves).
 		MinVersion:       tls.VersionTLS13,
 		CurvePreferences: slices.Clone(pki.ServerCurves),
-		Certificates:     []tls.Certificate{serverCert},
-		ClientCAs:        cfg.CA.Pool(),
+		// The ML-DSA-87 chain only for agents that trust its CA and ask
+		// for it; browsers, curl, mdmctl and older agents get ECDSA.
+		GetCertificate: func(h *tls.ClientHelloInfo) (*tls.Certificate, error) {
+			if pqCert != nil && slices.Contains(h.SupportedProtos, pki.ALPNPostQuantum) && h.SupportsCertificate(pqCert) == nil {
+				return pqCert, nil
+			}
+			return &serverCert, nil
+		},
+		ClientCAs: clientCAs,
 		// Enrollment happens before the device has a certificate, so
 		// client certs are optional at the TLS layer and required by
 		// the gateway handler.
@@ -358,7 +382,7 @@ func (s *Server) handleEnroll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	deviceID := "dev_" + randomHex(10)
-	cert, err := s.cfg.CA.SignDeviceCSR(req.CSR, deviceID, s.cfg.DeviceCertValidity)
+	cert, pqCA, err := s.signDevice(req.CSR, deviceID)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, "bad_csr", err.Error())
 		return
@@ -401,8 +425,29 @@ func (s *Server) handleEnroll(w http.ResponseWriter, r *http.Request) {
 		CA:              pki.EncodeCertPEM(s.cfg.CA.Cert),
 		RootPublic:      s.cfg.RootPublic,
 		RootEndorsement: s.cfg.Signer.Endorsement,
+		PQCA:            pqCA,
 		GatewayURL:      strings.Replace(strings.TrimRight(s.cfg.PublicURL, "/"), "https://", "wss://", 1) + "/v1/ws",
 	})
+}
+
+// signDevice issues a device certificate: from the ML-DSA-87 CA for an
+// ML-DSA key when the server has one, otherwise from the ECDSA CA. It
+// returns the ML-DSA-87 CA's PEM when that CA signed.
+func (s *Server) signDevice(csr []byte, deviceID string) (*x509.Certificate, []byte, error) {
+	if s.cfg.PQCA != nil && pki.CSRPostQuantum(csr) {
+		cert, err := s.cfg.PQCA.SignDeviceCSR(csr, deviceID, s.cfg.DeviceCertValidity)
+		return cert, pki.EncodeCertPEM(s.cfg.PQCA.Cert), err
+	}
+	cert, err := s.cfg.CA.SignDeviceCSR(csr, deviceID, s.cfg.DeviceCertValidity)
+	return cert, nil, err
+}
+
+// pqCAFingerprint is the ML-DSA-87 CA's SHA-384 for enrollment strings.
+func (s *Server) pqCAFingerprint() string {
+	if s.cfg.PQCA == nil {
+		return ""
+	}
+	return pki.Fingerprint384(s.cfg.PQCA.Cert)
 }
 
 // --- admin API ---
@@ -448,7 +493,7 @@ func (s *Server) handleCreateToken(w http.ResponseWriter, r *http.Request) {
 	}
 	s.audit(r.Context(), actor(r.Context()), "enrollment_token.created", req.Label, map[string]any{"expires_at": expires})
 	writeJSON(w, http.StatusCreated, CreateTokenResponse{
-		Enrollment: protocol.EnrollmentInfo{ServerURL: strings.TrimRight(s.cfg.PublicURL, "/"), Token: token, CAFingerprint: s.cfg.CA.Fingerprint()}.Encode(),
+		Enrollment: protocol.EnrollmentInfo{ServerURL: strings.TrimRight(s.cfg.PublicURL, "/"), Token: token, CAFingerprint: s.cfg.CA.Fingerprint(), PQCAFingerprint: s.pqCAFingerprint()}.Encode(),
 		ExpiresAt:  expires,
 	})
 }

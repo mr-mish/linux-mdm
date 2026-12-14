@@ -47,7 +47,7 @@ type Agent struct {
 	// Lost enforces Lost mode (remote "lost_mode" action).
 	Lost *LostMode
 
-	idMu sync.RWMutex // guards ID.TLSCert, replaced by re-enrollment
+	idMu sync.RWMutex // guards ID.TLSCert and ID.PQCA, replaced by re-enrollment
 }
 
 func (a *Agent) tlsConfig() (*tls.Config, error) {
@@ -55,12 +55,29 @@ func (a *Agent) tlsConfig() (*tls.Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	a.idMu.RLock()
+	defer a.idMu.RUnlock()
 	pool := x509.NewCertPool()
 	pool.AddCert(a.ID.CA)
 	cfg := pki.ClientTLS(pool)
+	if a.ID.PQCA != nil {
+		// Ask for the server's ML-DSA-87 chain; a server that does not
+		// know the protocol answers with its ECDSA chain, also trusted.
+		pool.AddCert(a.ID.PQCA)
+		cfg.NextProtos = []string{pki.ALPNPostQuantum, "http/1.1"}
+	}
 	cfg.ServerName = u.Hostname()
-	cfg.Certificates = []tls.Certificate{a.cert()}
+	cfg.Certificates = []tls.Certificate{a.ID.TLSCert}
 	return cfg, nil
+}
+
+// wsTransport is the HTTP transport for the WebSocket. net/http drops a
+// TLS config's ALPN list on upgrade requests, so it dials TLS itself to keep
+// offering pki.ALPNPostQuantum. Behind an HTTPS proxy net/http dials and the
+// server falls back to its ECDSA chain, which the agent also trusts.
+func wsTransport(cfg *tls.Config) *http.Transport {
+	d := &tls.Dialer{Config: cfg}
+	return &http.Transport{TLSClientConfig: cfg, Proxy: http.ProxyFromEnvironment, DialTLSContext: d.DialContext}
 }
 
 // Run connects and stays connected until ctx is cancelled, reconnecting
@@ -124,7 +141,7 @@ func (a *Agent) session(ctx context.Context) (bool, error) {
 	dialCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	ws, resp, err := websocket.Dial(dialCtx, a.ID.GatewayURL, &websocket.DialOptions{
-		HTTPClient: &http.Client{Transport: &http.Transport{TLSClientConfig: tlsCfg, Proxy: http.ProxyFromEnvironment}},
+		HTTPClient: &http.Client{Transport: wsTransport(tlsCfg)},
 	})
 	if err != nil {
 		if resp != nil && resp.StatusCode == http.StatusForbidden {
@@ -141,6 +158,9 @@ func (a *Agent) session(ctx context.Context) (bool, error) {
 
 	info := a.Info()
 	info.PQRootKeyID = a.pqRootKeyID()
+	if resp != nil && resp.TLS != nil && len(resp.TLS.PeerCertificates) > 0 {
+		info.ServerCertAlgorithm = pki.KeyAlgorithm(resp.TLS.PeerCertificates[0])
+	}
 	hello, _ := protocol.NewEnvelope(protocol.TypeHello, protocol.Hello{
 		ProtocolVersion: protocol.Version,
 		Device:          info,
@@ -164,6 +184,16 @@ func (a *Agent) session(ctx context.Context) (bool, error) {
 	a.Log.Info("connected to server", "device", w.DeviceID, "gateway", a.ID.GatewayURL, "crypto", pki.FIPSState().String())
 	if a.Connected != nil {
 		a.Connected(w)
+	}
+	if w.PQCA && !a.hasPQCA() && a.Dir != "" {
+		// The server has an ML-DSA-87 device CA: move to it, keeping
+		// this enrollment. On failure, carry on with the current key.
+		if err := a.renew(ctx, "", true); err != nil {
+			a.Log.Warn("could not move to an ML-DSA-87 device certificate; will retry", "err", err)
+		} else {
+			a.Log.Info("moved to an ML-DSA-87 device certificate")
+			return true, errReconnect
+		}
 	}
 
 	if a.Engine != nil {

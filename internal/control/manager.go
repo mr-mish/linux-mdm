@@ -79,8 +79,18 @@ func (m *Manager) log() *slog.Logger {
 
 // Recover marks operations a restart interrupted as failed, so they can
 // be retried or cleaned up.
+//
+// It also re-seals secrets still in the pre-0.15.0 XChaCha20-Poly1305
+// format with AES-256-GCM.
 func (m *Manager) Recover() {
 	for _, t := range m.Store.List() {
+		if m.Sealer.Legacy(t.Slug, t.Sealed) {
+			if err := m.saveSecrets(t.Slug, func(*Secrets) {}); err != nil {
+				m.log().Error("re-seal tenant secrets with AES-256-GCM", "tenant", t.Slug, "err", err)
+			} else {
+				m.log().Info("re-sealed tenant secrets with AES-256-GCM", "tenant", t.Slug)
+			}
+		}
 		if Busy(t.Status) {
 			m.Store.Update(t.Slug, func(t *Tenant) error {
 				t.Error = "interrupted by a control plane restart during: " + t.Step

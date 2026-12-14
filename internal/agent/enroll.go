@@ -4,8 +4,6 @@ package agent
 import (
 	"bytes"
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
@@ -80,7 +78,9 @@ func Enroll(ctx context.Context, enrollment string, stateDir string, info protoc
 	}
 	host := req.URL.Hostname()
 
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	// A server with an ML-DSA-87 device CA puts its fingerprint in the
+	// enrollment string; enroll straight onto it.
+	key, err := pki.NewDeviceKey(ei.PQCAFingerprint != "")
 	if err != nil {
 		return nil, err
 	}
@@ -121,6 +121,17 @@ func Enroll(ctx context.Context, enrollment string, stateDir string, info protoc
 	}
 	pool := x509.NewCertPool()
 	pool.AddCert(ca)
+	if len(er.PQCA) > 0 {
+		pqCA, err := pki.ParseCertPEM(er.PQCA)
+		if err != nil {
+			return nil, fmt.Errorf("ML-DSA-87 CA: %w", err)
+		}
+		if ei.PQCAFingerprint == "" || !strings.EqualFold(pki.Fingerprint384(pqCA), ei.PQCAFingerprint) {
+			return nil, errors.New("server returned an ML-DSA-87 CA that does not match the enrollment string")
+		}
+		pool = x509.NewCertPool()
+		pool.AddCert(pqCA)
+	}
 	if _, err := cert.Verify(x509.VerifyOptions{Roots: pool, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}); err != nil {
 		return nil, fmt.Errorf("device certificate does not verify: %w", err)
 	}
@@ -152,6 +163,11 @@ func Enroll(ctx context.Context, enrollment string, stateDir string, info protoc
 	}
 	if err := os.WriteFile(filepath.Join(stateDir, fileCA), er.CA, 0o644); err != nil {
 		return nil, err
+	}
+	if len(er.PQCA) > 0 {
+		if err := os.WriteFile(filepath.Join(stateDir, filePQCA), er.PQCA, 0o644); err != nil {
+			return nil, err
+		}
 	}
 	e := &Enrollment{
 		DeviceID:   er.DeviceID,

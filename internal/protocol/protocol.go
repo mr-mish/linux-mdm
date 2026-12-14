@@ -29,6 +29,10 @@ type EnrollmentInfo struct {
 	ServerURL     string `json:"url"`
 	Token         string `json:"token"`
 	CAFingerprint string `json:"ca_sha256"`
+	// PQCAFingerprint is the hex SHA-384 of the server's ML-DSA-87 device
+	// CA, if it has one (servers from 0.15.0). An agent that sees it
+	// enrolls with an ML-DSA-87 key and checks the CA it gets against it.
+	PQCAFingerprint string `json:"pq_ca_sha384,omitempty"`
 }
 
 // Encode returns the enrollment string, e.g. "mdm1:eyJ1cmwiOi...".
@@ -54,6 +58,9 @@ func ParseEnrollment(s string) (EnrollmentInfo, error) {
 	if e.ServerURL == "" || e.Token == "" || len(e.CAFingerprint) != 64 {
 		return e, errors.New("enrollment string is incomplete")
 	}
+	if e.PQCAFingerprint != "" && len(e.PQCAFingerprint) != 96 {
+		return e, errors.New("enrollment string has an invalid ML-DSA-87 CA fingerprint")
+	}
 	return e, nil
 }
 
@@ -78,6 +85,10 @@ type DeviceInfo struct {
 	// PQRootKeyID is the ML-DSA-87 root the agent has pinned, if any
 	// (agents from 0.14.0).
 	PQRootKeyID string `json:"pq_root_key_id,omitempty"`
+	// ServerCertAlgorithm is the key algorithm of the server certificate
+	// the agent saw on this connection, e.g. "ML-DSA-87" (agents from
+	// 0.15.0).
+	ServerCertAlgorithm string `json:"server_cert_algorithm,omitempty"`
 }
 
 // EnrollRequest is POSTed to /v1/enroll.
@@ -98,6 +109,9 @@ type EnrollResponse struct {
 	// RootEndorsement introduces the tenant's ML-DSA-87 root; nil for a
 	// tenant without one.
 	RootEndorsement *signing.RootEndorsement `json:"root_endorsement,omitempty"`
+	// PQCA is the ML-DSA-87 device CA (PEM) that signed Certificate; empty
+	// when the ECDSA CA signed it.
+	PQCA []byte `json:"pq_ca,omitempty"`
 }
 
 // Message types on the WebSocket.
@@ -142,6 +156,9 @@ type Welcome struct {
 	DeviceID          string `json:"device_id"`
 	HeartbeatSeconds  int    `json:"heartbeat_seconds"`
 	ServerTimeUnixSec int64  `json:"server_time"`
+	// PQCA says the server has an ML-DSA-87 device CA. An agent whose
+	// certificate it did not sign re-keys through /v1/renew with PQ set.
+	PQCA bool `json:"pq_ca,omitempty"`
 }
 
 // Error reports a protocol-level error.
@@ -252,11 +269,18 @@ type CommandResult struct {
 type RenewRequest struct {
 	CommandID string `json:"command_id"`
 	CSR       []byte `json:"csr"`
+	// PQ asks, without a command, for an ML-DSA-87 certificate for the
+	// ML-DSA-87 key in CSR. The server grants it once per device: when it
+	// has an ML-DSA-87 CA that did not sign the current certificate.
+	PQ bool `json:"pq,omitempty"`
 }
 
 // RenewResponse carries the new device certificate (PEM).
 type RenewResponse struct {
 	Certificate []byte `json:"certificate"`
+	// PQCA is the ML-DSA-87 device CA (PEM) that signed Certificate, if
+	// it did.
+	PQCA []byte `json:"pq_ca,omitempty"`
 }
 
 // KindExtensionAttributes marks the management declaration that carries

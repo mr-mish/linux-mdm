@@ -360,8 +360,17 @@ useCatalog()
             </template>
             <template v-else>Not recorded yet</template>
           </dd>
+          <dt>Certificates</dt>
+          <dd>
+            <template v-if="d.crypto?.cert_algorithm">
+              <span class="mono">device {{ d.crypto.cert_algorithm }}<template v-if="d.crypto.server_cert_algorithm"> · server {{ d.crypto.server_cert_algorithm }}</template></span>
+              <span v-if="d.crypto.cert_algorithm.startsWith('ML-DSA') && (!d.crypto.server_cert_algorithm || d.crypto.server_cert_algorithm.startsWith('ML-DSA'))" class="badge ok" title="The mutual TLS authentication uses ML-DSA-87 signatures.">post-quantum</span>
+              <span v-else class="badge warn" title="Agents from 0.15.0 move to ML-DSA-87 certificates on their own, without re-enrolling.">classical</span>
+            </template>
+            <template v-else>Not recorded yet</template>
+          </dd>
           <dt>Device ID</dt><dd class="mono">{{ d.id }}</dd>
-          <dt>Certificate</dt><dd class="mono">{{ d.cert_serial }}<template v-if="d.crypto?.cert_algorithm"> · {{ d.crypto.cert_algorithm }}</template></dd>
+          <dt>Certificate</dt><dd class="mono">{{ d.cert_serial }}</dd>
           <dt>Enrolled</dt><dd>{{ when(d.enrolled_at) }}</dd>
           <dt>Groups</dt>
           <dd>

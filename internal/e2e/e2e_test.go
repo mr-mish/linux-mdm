@@ -45,6 +45,8 @@ type shared struct {
 	st     store.Store
 	pg     *store.Postgres
 	ca     *pki.CA
+	// pqca is the ML-DSA-87 device CA, if the deployment has one.
+	pqca   *pki.CA
 	root   ed25519.PrivateKey
 	signer *signing.Signer
 	// downloads is the agent package directory, if any.
@@ -94,6 +96,7 @@ func (sh *shared) node(t *testing.T, notifier server.Notifier) *env {
 		AdminToken:   adminToken,
 		Store:        sh.st,
 		CA:           sh.ca,
+		PQCA:         sh.pqca,
 		Signer:       sh.signer,
 		RootPublic:   sh.root.Public().(ed25519.PublicKey),
 		TenantID:     sh.tenant,
@@ -321,12 +324,20 @@ func TestTenDevicesMixedFleet(t *testing.T) {
 			t.Fatal("not all devices connected")
 		}
 	}
+	// The server sends Welcome just before it registers the connection,
+	// so give the last one a moment to show as online.
 	var devs []server.DeviceView
-	e.admin(t, "GET", "/v1/admin/devices", nil, &devs)
 	online := 0
-	for _, d := range devs {
-		if d.Online {
-			online++
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		e.admin(t, "GET", "/v1/admin/devices", nil, &devs)
+		online = 0
+		for _, d := range devs {
+			if d.Online {
+				online++
+			}
+		}
+		if online == 10 {
+			break
 		}
 	}
 	if len(devs) != 10 || online != 10 {

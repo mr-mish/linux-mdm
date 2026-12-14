@@ -183,6 +183,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 		DeviceID:          deviceID,
 		HeartbeatSeconds:  int(s.cfg.Heartbeat / time.Second),
 		ServerTimeUnixSec: time.Now().Unix(),
+		PQCA:              s.cfg.PQCA != nil,
 	})
 	conn.mu.Lock()
 	err = wsjson.Write(ctx, ws, welcome)
@@ -249,7 +250,7 @@ func (s *Server) sendError(ctx context.Context, ws *websocket.Conn, code, msg st
 // connCrypto describes how a device connection is secured.
 func connCrypto(cs *tls.ConnectionState, info protocol.DeviceInfo) store.CryptoPosture {
 	now := time.Now().UTC()
-	p := store.CryptoPosture{FIPSMode: info.FIPSMode, FIPSModule: info.FIPSModule, PQRootKeyID: info.PQRootKeyID, SeenAt: &now}
+	p := store.CryptoPosture{FIPSMode: info.FIPSMode, FIPSModule: info.FIPSModule, PQRootKeyID: info.PQRootKeyID, ServerCertAlgorithm: info.ServerCertAlgorithm, SeenAt: &now}
 	if cs == nil {
 		return p
 	}
