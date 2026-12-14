@@ -35,7 +35,7 @@ func TestIssueAndLoad(t *testing.T) {
 func TestPQIssueLoadAndGuard(t *testing.T) {
 	dir := t.TempDir()
 	root, _ := signing.GenerateKey()
-	// A classical tenant first, as every tenant before 0.13 is.
+	// A classical tenant first, as every tenant before 0.14 is.
 	if _, err := IssueSigningKey(root, nil, "default", dir, time.Hour); err != nil {
 		t.Fatal(err)
 	}

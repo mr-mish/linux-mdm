@@ -76,7 +76,7 @@ type DeviceInfo struct {
 	FIPSMode   bool   `json:"fips_mode,omitempty"`
 	FIPSModule string `json:"fips_module,omitempty"`
 	// PQRootKeyID is the ML-DSA-87 root the agent has pinned, if any
-	// (agents from 0.13.0).
+	// (agents from 0.14.0).
 	PQRootKeyID string `json:"pq_root_key_id,omitempty"`
 }
 
@@ -227,7 +227,7 @@ type AgentPackage struct {
 	Format string `json:"format"` // deb or rpm
 	Arch   string `json:"arch"`   // dpkg architecture (amd64, arm64) or rpm arch (x86_64, aarch64)
 	SHA256 string `json:"sha256"`
-	// SHA384 is checked too by agents from 0.13.0 (CNSA 2.0 asks for
+	// SHA384 is checked too by agents from 0.14.0 (CNSA 2.0 asks for
 	// SHA-384); older agents check SHA256 only.
 	SHA384 string `json:"sha384,omitempty"`
 	Size   int64  `json:"size"`

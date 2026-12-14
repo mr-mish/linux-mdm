@@ -46,7 +46,7 @@ func TestHybridSignAndOpen(t *testing.T) {
 	}
 }
 
-// legacyCert is the certificate as agents before 0.13 decode it.
+// legacyCert is the certificate as agents before 0.14 decode it.
 type legacyCert struct {
 	TenantID  string            `json:"tenant_id"`
 	KeyID     string            `json:"key_id"`

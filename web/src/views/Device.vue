@@ -211,7 +211,7 @@ useCatalog()
             </template>
             <template v-else-if="d.crypto?.seen_at">
               <span class="mono">Ed25519 only</span>
-              <span class="badge warn" title="The agent pins the ML-DSA-87 root from the next profile it receives, once the server has one (mdmctl keys pq-init) and the agent is 0.13.0 or newer.">classical</span>
+              <span class="badge warn" title="The agent pins the ML-DSA-87 root from the next profile it receives, once the server has one (mdmctl keys pq-init) and the agent is 0.14.0 or newer.">classical</span>
             </template>
             <template v-else>Not recorded yet</template>
           </dd>
