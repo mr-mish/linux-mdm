@@ -43,7 +43,7 @@ sudo mdm-agent status      # pq_root, cert, crypto
 ## Upgrading an existing installation
 
 1. **Upgrade the server** to 0.15.0 or newer ([Upgrade and roll back](../install/upgrade.md)). Agents update themselves.
-2. **Add the ML-DSA-87 root** if your keys were made before 0.14.0: `mdmctl keys pq-init` ([how](../install/upgrade.md#add-the-post-quantum-ml-dsa-87-root-0-14-0-and-later)). Keys made with `keys init` from 0.14.0 have it already.
+2. **Add the ML-DSA-87 root** if your keys were made before 0.14.0: `mdmctl keys pq-init`. On a Compose server, run it through the server image, since `mdmctl` is not installed on the host ([exact command](../install/upgrade.md#add-the-post-quantum-ml-dsa-87-root-0-14-0-and-later)). Keys made with `keys init` from 0.14.0 have it already.
 3. **Nothing to do for certificates.** On first start a 0.15.0 server creates `pq-ca.crt` and `pq-ca.key` next to `ca.crt` in its data volume. Agents from 0.15.0 make an ML-DSA-87 key and get it certified over their existing mutual-TLS connection the next time they connect (`device.rekeyed` in the audit log); new enrollment strings carry the ML-DSA-87 CA's SHA-384 so new devices start on it.
 4. **Check** the device pages: TLS group `SecP384r1MLKEM1024`, certificates ML-DSA-87 both ways, an ML-DSA-87 root pinned, FIPS on.
 

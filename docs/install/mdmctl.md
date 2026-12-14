@@ -38,6 +38,16 @@ For a tenant made by `mdm-control`, `eval "$(mdmctl tenants credentials SLUG --e
 | `keys rotate --root DIR/root/root.key --server-dir DIR/server [--valid-days 90]` | New signing key certified by the root. Devices keep working without re-enrolling. Restart the server afterwards. |
 | `keys pq-init --root DIR/root/root.key --server-dir DIR/server` | Adds an ML-DSA-87 root to a tenant made before 0.14.0. Devices pin it without re-enrolling. |
 
+The key commands read and write files on the host, so `exec` into the running server does not work for them (only `deploy/keys/server` is mounted, read-only). On a server without its own `mdmctl`, mount `deploy/keys` into a one-off container, then give the files back to the server's user:
+
+```sh
+docker compose -f deploy/docker-compose.yml run --rm --no-deps --user 0 \
+  -v "$PWD/deploy/keys:/k" --entrypoint mdmctl server \
+  keys pq-init --root /k/root/root.key --server-dir /k/server
+sudo chown -R 65532:65532 deploy/keys/server
+docker compose -f deploy/docker-compose.yml restart server
+```
+
 See [Signing keys](../security/signing-keys.md).
 
 ### Enrollment and devices
