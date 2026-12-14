@@ -66,6 +66,9 @@ type DeviceInfo struct {
 	Arch         string `json:"arch"` // GOARCH, e.g. amd64, arm64
 	AgentVersion string `json:"agent_version"`
 	MachineID    string `json:"machine_id,omitempty"`
+	// Serial is the hardware serial number (DMI product_serial), if the
+	// machine has one. Agents before 0.13.0 send none.
+	Serial string `json:"serial,omitempty"`
 	// FIPSMode reports whether the agent runs the Go Cryptographic Module
 	// in FIPS 140-3 mode, and FIPSModule its version (e.g. v1.26.0).
 	// Agents before 0.12.0 send neither.
@@ -191,11 +194,16 @@ type Command struct {
 	ID       string `json:"id"`
 	TenantID string `json:"tenant_id"`
 	DeviceID string `json:"device_id"`
-	Action   string `json:"action"` // lock, reenroll, retire, update_agent
+	Action   string `json:"action"` // lock, reenroll, retire, update_agent, lost_mode, clear_lost_mode
 	IssuedAt int64  `json:"issued_at"`
 
 	// Version is the agent version to update to (update_agent).
 	Version string `json:"version,omitempty"`
+	// LostMessage and LostPhone are shown on screen in Lost mode
+	// (lost_mode).
+	LostMessage string `json:"lost_message,omitempty"`
+	LostPhone   string `json:"lost_phone,omitempty"`
+
 	// Packages are the server's agent packages for Version (update_agent).
 	// The agent downloads the one for its package format and architecture
 	// and checks it against SHA256 before installing it.

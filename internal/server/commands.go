@@ -16,7 +16,11 @@ import (
 
 // ActionRequest is the body of POST /v1/admin/devices/{id}/actions.
 type ActionRequest struct {
-	Action string `json:"action"` // lock, reenroll, retire, update_agent
+	Action string `json:"action"` // lock, reenroll, retire, update_agent, lost_mode, clear_lost_mode
+	// Message and Phone are shown on screen in Lost mode; empty uses the
+	// lifecycle settings' defaults.
+	Message string `json:"message,omitempty"`
+	Phone   string `json:"phone,omitempty"`
 }
 
 func (s *Server) handleCreateAction(w http.ResponseWriter, r *http.Request) {
@@ -32,13 +36,30 @@ func (s *Server) handleCreateAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch req.Action {
-	case store.ActionLock, store.ActionReenroll, store.ActionRetire, store.ActionUpdateAgent:
+	case store.ActionLock, store.ActionReenroll, store.ActionRetire, store.ActionUpdateAgent, store.ActionLostMode, store.ActionClearLostMode:
 	default:
-		writeErr(w, http.StatusBadRequest, "bad_request", "action must be lock, reenroll, retire or update_agent")
+		writeErr(w, http.StatusBadRequest, "bad_request", "action must be lock, reenroll, retire, update_agent, lost_mode or clear_lost_mode")
 		return
 	}
-	if d.RevokedAt != nil {
-		writeErr(w, http.StatusConflict, "revoked", "device is revoked or retired")
+	if !d.Managed() {
+		writeErr(w, http.StatusConflict, "revoked", "device is revoked, retired or replaced by a newer enrollment")
+		return
+	}
+	if req.Action == store.ActionLostMode || req.Action == store.ActionClearLostMode {
+		if len(req.Message) > 500 || len(req.Phone) > 64 {
+			writeErr(w, http.StatusBadRequest, "bad_request", "message must be at most 500 characters and phone at most 64")
+			return
+		}
+		if req.Action == store.ActionClearLostMode && d.LostAt == nil {
+			writeErr(w, http.StatusConflict, "not_lost", "the device is not in Lost mode")
+			return
+		}
+		c, err := s.setLostMode(ctx, d, req.Action == store.ActionLostMode, req.Message, req.Phone, actor(ctx))
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, "internal", "could not queue action")
+			return
+		}
+		writeJSON(w, http.StatusAccepted, c)
 		return
 	}
 	var c *store.Command
@@ -102,6 +123,11 @@ func (s *Server) sendCommand(ctx context.Context, conn *deviceConn, c *store.Com
 	if c.Action == store.ActionUpdateAgent && !s.updatePayload(c, &pc) {
 		_ = s.cfg.Store.UpdateCommand(ctx, c.ID, store.CmdCancelled, "the server no longer has agent "+c.Version)
 		return
+	}
+	if c.Action == store.ActionLostMode {
+		if d, err := s.cfg.Store.GetDevice(ctx, c.DeviceID); err == nil {
+			pc.LostMessage, pc.LostPhone = d.LostMessage, d.LostPhone
+		}
 	}
 	payload, _ := json.Marshal(pc)
 	env, err := protocol.NewEnvelope(protocol.TypeCommand, s.cfg.Signer.Sign(payload))

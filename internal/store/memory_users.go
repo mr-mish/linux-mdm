@@ -45,6 +45,7 @@ func (m *Memory) CreateUser(_ context.Context, tenantID string, u *User) error {
 	if _, ok := x.users[tenantID+"/"+u.ID]; ok || m.userNameTaken(tenantID, u.UserName, "") {
 		return ErrConflict
 	}
+	fillState(u)
 	now := m.now()
 	c := *u
 	c.CreatedAt, c.UpdatedAt = now, now
@@ -63,6 +64,7 @@ func (m *Memory) UpdateUser(_ context.Context, tenantID string, u *User) error {
 	if m.userNameTaken(tenantID, u.UserName, u.ID) {
 		return ErrConflict
 	}
+	fillState(u)
 	c := *u
 	c.PasswordHash, c.CreatedAt, c.UpdatedAt = cur.PasswordHash, cur.CreatedAt, m.now()
 	*cur = c

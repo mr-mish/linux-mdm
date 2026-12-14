@@ -109,6 +109,8 @@ Every run reports its status and output (up to 64 KB). `mdmctl policy runs NAME 
 
 Console users sign in with a user name and password and get a role: viewer (read-only), operator (devices, profiles, policies, actions) or admin (also users, SCIM and settings), directly or through a user group. The admin token stays as the owner login. Okta (or any SCIM 2.0 client) can provision users and groups at `/scim/v2`; map an Okta group to a role once and its members get it. Devices can be assigned to a user, and smart groups can use the owner's fields (`user.department`, `user.groups`, ...). See [docs/USERS.md](docs/USERS.md).
 
+Devices and users have full lifecycles: pre-staging by serial, machine ID or hostname (one at a time or CSV), inactive and Lost mode states, re-enrollment that keeps a machine's history, deletion, user invites, suspension and deprovisioning (also from Okta), bulk assignment by CSV, and an offboarding rule for a departed user's devices. See [docs/LIFECYCLE.md](docs/LIFECYCLE.md).
+
 For console development: `cd web && npm ci && MDM_SERVER=https://localhost:8443 npm run dev` proxies the API to a running server.
 
 ## Remote actions

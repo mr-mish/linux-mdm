@@ -70,6 +70,13 @@ var deviceFields = map[string]string{
 	"user.title":           groups.TypeString,
 	"user.groups":          groups.TypeString,
 	"user.active":          groups.TypeBool,
+	"user.state":           groups.TypeString,
+	"device.state":         groups.TypeString,
+	"device.ownership":     groups.TypeString,
+	"device.asset_tag":     groups.TypeString,
+	"device.serial":        groups.TypeString,
+	"device.needs_review":  groups.TypeBool,
+	"device.lost":          groups.TypeBool,
 }
 
 // itemText turns a status item's JSON value into text for criteria.
@@ -115,6 +122,12 @@ func (s *Server) inventory(ctx context.Context, d *store.Device) groups.Inventor
 	if d.LastSeenAt != nil {
 		inv["device.last_check_in"] = d.LastSeenAt.UTC().Format(time.RFC3339)
 	}
+	inv["device.state"] = d.State(time.Now(), s.lifecycle(ctx).inactiveAfter())
+	inv["device.ownership"] = d.Ownership
+	fill("device.asset_tag", d.AssetTag)
+	fill("device.serial", d.Serial)
+	inv["device.needs_review"] = strconv.FormatBool(d.ReviewReason != "")
+	inv["device.lost"] = strconv.FormatBool(d.LostAt != nil)
 	issues := 0
 	if views, err := s.declarationViews(ctx, d); err == nil {
 		for _, v := range views {
@@ -138,7 +151,7 @@ func (s *Server) activeDevices(ctx context.Context) ([]store.Device, error) {
 	}
 	out := devs[:0]
 	for _, d := range devs {
-		if d.RevokedAt == nil && d.RetiredAt == nil {
+		if d.Managed() {
 			out = append(out, d)
 		}
 	}

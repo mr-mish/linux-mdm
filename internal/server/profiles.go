@@ -273,7 +273,7 @@ func (s *Server) handleDeviceStatus(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "internal", "status failed")
 		return
 	}
-	view := DeviceStatusView{Device: s.deviceView(d, s.agentRelease().Version), Declarations: decls}
+	view := DeviceStatusView{Device: s.deviceView(d, s.agentRelease().Version, s.lifecycle(r.Context()).inactiveAfter()), Declarations: decls}
 	if ix, err := s.loadUsers(r.Context()); err == nil {
 		view.Device.User = ix.ownerOf(d.ID)
 	}

@@ -337,6 +337,19 @@ func TestSCIMProvisioning(t *testing.T) {
 	if _, code := e.login(t, "jane@example.com", "jane-password-1"); code != http.StatusForbidden {
 		t.Fatalf("deactivated login: %d", code)
 	}
+	// Deactivation in Okta deprovisions: her device is flagged for review
+	// and only Okta can bring her back.
+	e.admin(t, "GET", "/v1/admin/users/"+jane.ID, nil, &view)
+	if view.State != store.UserDeprovisioned || view.DeprovisionedAt == nil {
+		t.Fatalf("deactivated user: %+v", view)
+	}
+	e.admin(t, "GET", "/v1/admin/devices/"+d.ID, nil, &dv)
+	if dv.ReviewReason == "" || dv.User == nil || dv.User.State != store.UserDeprovisioned {
+		t.Fatalf("device after deactivation: %+v", dv)
+	}
+	if code := e.admin(t, "POST", "/v1/admin/users/"+jane.ID+"/activate", nil, nil); code != http.StatusConflict {
+		t.Fatalf("console reactivation of scim user: %d", code)
+	}
 
 	// Renaming and deleting a group.
 	if code := patch("/Groups/"+grp.ID, map[string]any{"op": "replace", "value": map[string]any{"id": grp.ID, "displayName": "MDM Ops"}}); code != http.StatusNoContent {
@@ -361,6 +374,27 @@ func TestSCIMProvisioning(t *testing.T) {
 	}
 	if code := scim("GET", "/Users/"+jane.ID, nil, nil); code != http.StatusNotFound {
 		t.Fatalf("deleted user: %d", code)
+	}
+	if code := scim("GET", `/Users?filter=userName+eq+"jane@example.com"`, nil, &list); code != http.StatusOK || list.TotalResults != 0 {
+		t.Fatalf("deleted user in list: %d %+v", code, list)
+	}
+	// The console keeps her record, so the device still names her.
+	e.admin(t, "GET", "/v1/admin/users/"+jane.ID, nil, &view)
+	if !view.IdPDeleted || view.State != store.UserDeprovisioned || len(view.Devices) != 1 || len(view.Groups) != 0 {
+		t.Fatalf("deleted user in console: %+v", view)
+	}
+	// Okta pushes her again: the same record comes back, active.
+	var back struct {
+		ID     string `json:"id"`
+		Active bool   `json:"active"`
+	}
+	if code := scim("POST", "/Users", okta, &back); code != http.StatusCreated || back.ID != jane.ID || !back.Active {
+		t.Fatalf("restore: %d %+v", code, back)
+	}
+	view = server.UserView{}
+	e.admin(t, "GET", "/v1/admin/users/"+jane.ID, nil, &view)
+	if view.IdPDeleted || view.DeprovisionedAt != nil || view.State != store.UserActive {
+		t.Fatalf("restored user: %+v", view)
 	}
 
 	// A deleted token stops working.
