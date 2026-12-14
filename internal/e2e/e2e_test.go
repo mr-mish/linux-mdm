@@ -159,7 +159,9 @@ func (e *env) token(t *testing.T) string {
 
 func info(host, os, arch string) func() protocol.DeviceInfo {
 	return func() protocol.DeviceInfo {
-		return protocol.DeviceInfo{Hostname: host, OSID: os, OSPretty: os, Arch: arch, AgentVersion: "test"}
+		// Like a real agent, report this binary's FIPS 140-3 state.
+		f := pki.FIPSState()
+		return protocol.DeviceInfo{Hostname: host, OSID: os, OSPretty: os, Arch: arch, AgentVersion: "test", FIPSMode: f.Enabled, FIPSModule: f.Module}
 	}
 }
 

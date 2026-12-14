@@ -114,3 +114,6 @@ Nothing to run. On its first start, a 0.15.0 server creates an ML-DSA-87 device 
 
 The multi-tenant control plane (`mdm-control`) re-seals tenant secrets with AES-256-GCM when it starts. Console passwords move from PBKDF2-HMAC-SHA-256 to PBKDF2-HMAC-SHA-512 the next time each user signs in.
 
+## Enforce CNSA 2.0, 0.16.0 and later
+
+The console has a **Security** page that shows how each device measures up to CNSA 2.0. Once every device you care about shows "meets", an admin can switch the crypto profile to **CNSA 2.0 only** there. Devices that fall short are disconnected and refused until they meet it. Switch back to **Compatible** at any time. Details and limits are in [COMPLIANCE.md](COMPLIANCE.md).

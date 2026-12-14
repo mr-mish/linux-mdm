@@ -170,6 +170,7 @@ onUnmounted(() => unauthorized.removeEventListener('unauthorized', onUnauthorize
       <RouterLink to="/attributes">Attributes</RouterLink>
       <RouterLink to="/users">Users</RouterLink>
       <RouterLink to="/lifecycle">Lifecycle</RouterLink>
+      <RouterLink to="/security">Security</RouterLink>
       <RouterLink to="/audit">Audit log</RouterLink>
       <div class="spacer" />
       <div v-if="serverVersion" class="muted mono" style="font-size: 12px; padding: 0 12px 6px" title="Server version">v{{ serverVersion }}</div>
