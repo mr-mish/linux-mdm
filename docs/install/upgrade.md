@@ -56,7 +56,7 @@ The server image builds the agent packages from the same commit, so there is not
 Servers set up with `mdmctl keys init` from 0.14.0 on have an ML-DSA-87 root from the start. A server set up earlier signs with ed25519 only until you add one. Devices keep working throughout and nothing re-enrolls.
 
 1. Upgrade the server to 0.14.0 or newer (above).
-2. Run `mdmctl keys pq-init` where the root key is. If it is still in `deploy/keys/root` on the server, use the mdmctl in the server image:
+2. Run `mdmctl keys pq-init` where the root key is. `mdmctl` is not installed on the server host (a bare `mdmctl` gives `command not found`); it ships in the server image. If the root key is still in `deploy/keys/root` on the server, run this from the repository folder (e.g. `~/linux-mdm`):
 
    ```
    docker compose -f deploy/docker-compose.yml run --rm --no-deps --user 0 \
