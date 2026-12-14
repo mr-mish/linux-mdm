@@ -8,6 +8,9 @@ const tone: Record<string, string> = {
   drifted: 'warn', conflict: 'warn', sent: 'info', pending: 'info',
   failed: 'bad', revoked: 'bad', retired: 'idle',
   unsupported: 'idle', cancelled: 'idle', offline: 'idle',
+  enrolled: 'ok', active: 'ok', prestaged: 'info', invited: 'info',
+  inactive: 'warn', suspended: 'warn', 'needs review': 'warn',
+  lost: 'bad', deprovisioned: 'idle', replaced: 'idle',
 }
 const cls = computed(() => tone[props.state] ?? 'idle')
 </script>

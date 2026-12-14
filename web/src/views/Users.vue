@@ -6,6 +6,7 @@ import { usePoll } from '../poll'
 import { ago } from '../format'
 import { isAdmin, roleHelp, roleNames } from '../session'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
+import StateBadge from '../components/StateBadge.vue'
 
 const router = useRouter()
 const route = useRoute()
@@ -32,10 +33,13 @@ const { error, loading } = usePoll(async () => {
 }, 5000)
 
 const filter = ref('')
+const showGone = ref(false)
+const gone = computed(() => users.value.filter((u) => u.state === 'deprovisioned').length)
 const shown = computed(() => {
   const q = filter.value.trim().toLowerCase()
-  if (!q) return users.value
-  return users.value.filter((u) =>
+  const list = showGone.value ? users.value : users.value.filter((u) => u.state !== 'deprovisioned')
+  if (!q) return list
+  return list.filter((u) =>
     [u.user_name, u.email, u.display_name, u.given_name, u.family_name, u.department, ...u.groups].some((f) => f?.toLowerCase().includes(q)),
   )
 })
@@ -157,6 +161,7 @@ async function copy(text: string, what: string) {
     <div class="field" style="max-width: 360px">
       <input v-model="filter" placeholder="Search name, email, department or group" aria-label="Search users" />
     </div>
+    <label v-if="gone" class="check" style="margin: -4px 0 10px"><input v-model="showGone" type="checkbox" /><span>Show {{ gone }} deprovisioned</span></label>
     <div class="card table-wrap" style="padding: 4px 6px">
       <table>
         <thead><tr><th>User</th><th>Department</th><th>Groups</th><th>Console role</th><th>Devices</th><th>Source</th></tr></thead>
@@ -164,7 +169,7 @@ async function copy(text: string, what: string) {
           <tr v-for="u in shown" :key="u.id" class="clickable" tabindex="0" @click="open(u)" @keydown.enter="open(u)">
             <td>
               <strong>{{ u.user_name }}</strong>
-              <span v-if="!u.active" class="badge idle" style="margin-left: 6px">Inactive</span>
+              <StateBadge v-if="u.state !== 'active'" :state="u.state" style="margin-left: 6px" />
               <div v-if="fullName(u) || u.email" class="muted small">{{ [fullName(u), u.email !== u.user_name ? u.email : ''].filter(Boolean).join(' · ') }}</div>
             </td>
             <td>{{ u.department || '—' }}</td>
