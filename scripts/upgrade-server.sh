@@ -18,7 +18,7 @@
 #    the previous code and starts that again.
 #
 # Agents then update themselves to the new version when they reconnect, if
-# automatic agent updates are on (console: Fleet). See docs/UPGRADE.md.
+# automatic agent updates are on (console: Fleet). See docs/install/upgrade.md.
 set -eu
 
 die() { echo "upgrade: $*" >&2; exit 1; }
@@ -34,7 +34,7 @@ say "Checking settings"
 command -v docker >/dev/null 2>&1 || die "docker is not installed"
 docker compose version >/dev/null 2>&1 || die "the Docker Compose plugin is missing (apt install docker-compose-v2)"
 command -v curl >/dev/null 2>&1 || die "curl is required"
-[ -f deploy/.env ] || die "deploy/.env is missing. Create it with MDM_PUBLIC_HOST=<address devices use> and MDM_ADMIN_TOKEN=<token> (docs/FLEET.md)"
+[ -f deploy/.env ] || die "deploy/.env is missing. Create it with MDM_PUBLIC_HOST=<address devices use> and MDM_ADMIN_TOKEN=<token> (docs/install/fleet.md)"
 envval() { sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*//p" deploy/.env | tail -n1 | tr -d '"'"'"; }
 host=$(envval MDM_PUBLIC_HOST)
 token=$(envval MDM_ADMIN_TOKEN)
@@ -150,6 +150,6 @@ case $versions in
 esac
 manual=$(printf '%s' "$versions" | sed -n 's/.*"manual":\([0-9]*\).*/\1/p')
 if [ "${manual:-0}" -gt 0 ]; then
-	echo "$manual device(s) run an agent from before 0.9.0, which can't update itself: run the install command on them once more (docs/UPGRADE.md)."
+	echo "$manual device(s) run an agent from before 0.9.0, which can't update itself: run the install command on them once more (docs/install/upgrade.md)."
 fi
 echo "If something is wrong: scripts/restore-server.sh $backup"

@@ -16,7 +16,7 @@ import (
 // states and the lifecycle settings.
 
 const lifecycleUsage = `
-lifecycles (see docs/LIFECYCLE.md):
+lifecycles (see docs/people/lifecycle.md):
   devices lost DEVICE_ID [--message TEXT] [--phone NUMBER]   turn Lost mode on
   devices found DEVICE_ID                        turn Lost mode off
   devices assign DEVICE_ID USER|none             set the device's user (ID, user name or email)

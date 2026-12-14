@@ -2,7 +2,11 @@
 
 Declarative device management for Linux laptops, VMs and Raspberry Pis, in the spirit of Jamf Pro and Apple's Declarative Device Management. Admins describe desired state; each device reconciles itself and reports back.
 
-Status: **all four steps of the demo plan**. Devices enroll, hold a live mTLS WebSocket connection, receive signed profiles the moment an admin changes them, enforce them (also offline), and report per-declaration status and inventory. Admins work from a web console or `mdmctl`, and can lock, re-enroll or retire a device remotely. Devices install from native .deb/.rpm packages with one command. Agents update themselves to the server's version, and `scripts/upgrade-server.sh` upgrades the server with a backup first. See [docs/FLEET.md](docs/FLEET.md) to set up a real fleet, [docs/UPGRADE.md](docs/UPGRADE.md) for upgrades, [docs/TENANTS.md](docs/TENANTS.md) to give each customer a dedicated server with `mdm-control`, and [docs/DEMO.md](docs/DEMO.md) for the demo script.
+Status: **all four steps of the demo plan**. Devices enroll, hold a live mTLS WebSocket connection, receive signed profiles the moment an admin changes them, enforce them (also offline), and report per-declaration status and inventory. Admins work from a web console or `mdmctl`, and can lock, re-enroll or retire a device remotely. Devices install from native .deb/.rpm packages with one command. Agents update themselves to the server's version, and `scripts/upgrade-server.sh` upgrades the server with a backup first. See [set up a fleet](docs/install/fleet.md), [upgrades](docs/install/upgrade.md), [multi-tenancy](docs/operations/multi-tenancy.md) to give each customer a dedicated server with `mdm-control`, and [the demo script](docs/operations/demo.md).
+
+## Documentation
+
+The full documentation is a site built from [`docs/`](docs/index.md): architecture, install and upgrade, enrollment, the agent, every restriction, groups, scripts and policies, users and SCIM, lifecycles, multi-tenancy, the trust model and post-quantum crypto, troubleshooting, and the API. Preview it with `make docs-serve` (Node 20+) and open http://localhost:5173, or build it with `make docs`. The pages read fine on GitHub too, starting at [docs/index.md](docs/index.md).
 
 ## Components
 
@@ -17,7 +21,7 @@ Status: **all four steps of the demo plan**. Devices enroll, hold a live mTLS We
 - **Device identity:** each device gets its own client certificate from the server's device CA at enrollment. The gateway accepts only that certificate, and only while the device is not revoked.
 - **First contact:** an enrollment string (`mdm1:...`) carries the server URL, a single-use token and the SHA-256 fingerprint of the server CA. The agent refuses to talk to a server whose CA doesn't match.
 - **Declaration signing:** each tenant has an offline **root key** and an online **signing key** certified by the root. Devices pin the root public key at enrollment. Signing keys can be rotated with `mdmctl keys rotate` and devices keep working without re-enrolling. The root private key never goes on the server.
-- **Post-quantum signing:** the hierarchy is hybrid. Next to the ed25519 root and signing key, each tenant has an ML-DSA-87 (FIPS 204) root and signing key; every profile and command carries both signatures. Agents pin the ML-DSA-87 root at enrollment, or from the ed25519 root's endorsement of it on servers that add it later (`mdmctl keys pq-init`, see docs/UPGRADE.md), and from then on require both signatures. Agents older than 0.14.0 ignore the ML-DSA-87 parts.
+- **Post-quantum signing:** the hierarchy is hybrid. Next to the ed25519 root and signing key, each tenant has an ML-DSA-87 (FIPS 204) root and signing key; every profile and command carries both signatures. Agents pin the ML-DSA-87 root at enrollment, or from the ed25519 root's endorsement of it on servers that add it later (`mdmctl keys pq-init`, see docs/install/upgrade.md), and from then on require both signatures. Agents older than 0.14.0 ignore the ML-DSA-87 parts.
 - **Post-quantum certificates:** next to its ECDSA device CA, the server has an ML-DSA-87 device CA (`pq-ca.crt`, created on first start in the data directory). Agents from 0.15.0 get an ML-DSA-87 device certificate from it, at enrollment (the enrollment string pins it with a SHA-384 fingerprint) or by re-keying on their own over their existing mutual TLS connection, and then authenticate the server by its ML-DSA-87 chain. Browsers, curl, mdmctl and older agents keep getting the ECDSA chain. The console shows both certificate algorithms per device.
 - **Secrets and passwords at rest:** the control plane seals tenant secrets with AES-256-GCM (older XChaCha20-Poly1305 records are re-sealed at start), and console passwords are hashed with PBKDF2-HMAC-SHA-512 (older SHA-256 hashes are replaced at the next sign-in).
 - **Transport and crypto module:** every connection is TLS 1.3. Agents offer only ML-KEM-1024 key exchanges (SecP384r1MLKEM1024, MLKEM1024), so device traffic is post-quantum; the console also accepts X25519MLKEM768 and classical groups for browsers. Binaries are built with `GOFIPS140=v1.26.0`: they run the FIPS 140-3 validated Go Cryptographic Module v1.26.0 (CMVP certificate #5581) in FIPS mode. Each device's TLS group, cipher and FIPS state show on its console page.
@@ -58,7 +62,7 @@ bin/mdmctl devices revoke dev_...
 bin/mdmctl audit list
 
 # 6. Or open the console: https://<server>:8443/ and sign in with MDM_ADMIN_TOKEN
-#    (then add users with roles; see docs/USERS.md).
+#    (then add users with roles; see docs/people/users.md).
 ```
 
 The server certificate comes from the server's own CA (`data/ca.crt`), so a browser warns until you import that CA or accept the warning once.
@@ -70,7 +74,7 @@ With Docker: `mdmctl keys init --out deploy/keys`, then
 
 A profile is a YAML file of configuration declarations plus an enforcement level: `report` only detects drift, `remediate` also fixes it. See [`examples/baseline.yaml`](examples/baseline.yaml).
 
-Fifteen domains cover the network, peripherals, the desktop, accounts and login, system hardening, software and compliance. [`docs/RESTRICTIONS.md`](docs/RESTRICTIONS.md) lists every setting, and [`examples/workstation-lockdown.yaml`](examples/workstation-lockdown.yaml) uses most of them. `mdmctl catalog list` prints them from a running server.
+Seventeen domains cover the network, peripherals, the desktop, accounts and login, system hardening, software and compliance. [`docs/reference/restrictions.md`](docs/reference/restrictions.md) lists every setting (generated from the code), and [`examples/workstation-lockdown.yaml`](examples/workstation-lockdown.yaml) uses most of them. `mdmctl catalog list` prints them from a running server.
 
 Every domain has a catalog entry (labels, help, limits, a recommended starting value) in its plugin package, registered in [`internal/plugins/registry`](internal/plugins/registry/registry.go). The server publishes the catalog at `/v1/admin/catalog`, checks every profile against it when it is saved, and the console builds its forms from it.
 
@@ -110,9 +114,9 @@ Every run reports its status and output (up to 64 KB). `mdmctl policy runs NAME 
 
 ## Users and Okta SCIM
 
-Console users sign in with a user name and password and get a role: viewer (read-only), operator (devices, profiles, policies, actions) or admin (also users, SCIM and settings), directly or through a user group. The admin token stays as the owner login. Okta (or any SCIM 2.0 client) can provision users and groups at `/scim/v2`; map an Okta group to a role once and its members get it. Devices can be assigned to a user, and smart groups can use the owner's fields (`user.department`, `user.groups`, ...). See [docs/USERS.md](docs/USERS.md).
+Console users sign in with a user name and password and get a role: viewer (read-only), operator (devices, profiles, policies, actions) or admin (also users, SCIM and settings), directly or through a user group. The admin token stays as the owner login. Okta (or any SCIM 2.0 client) can provision users and groups at `/scim/v2`; map an Okta group to a role once and its members get it. Devices can be assigned to a user, and smart groups can use the owner's fields (`user.department`, `user.groups`, ...). See [users and roles](docs/people/users.md) and [Okta SCIM](docs/people/okta-scim.md).
 
-Devices and users have full lifecycles: pre-staging by serial, machine ID or hostname (one at a time or CSV), inactive and Lost mode states, re-enrollment that keeps a machine's history, deletion, user invites, suspension and deprovisioning (also from Okta), bulk assignment by CSV, and an offboarding rule for a departed user's devices. See [docs/LIFECYCLE.md](docs/LIFECYCLE.md).
+Devices and users have full lifecycles: pre-staging by serial, machine ID or hostname (one at a time or CSV), inactive and Lost mode states, re-enrollment that keeps a machine's history, deletion, user invites, suspension and deprovisioning (also from Okta), bulk assignment by CSV, and an offboarding rule for a departed user's devices. See [lifecycles](docs/people/lifecycle.md) and [assignments](docs/people/assignments.md).
 
 For console development: `cd web && npm ci && MDM_SERVER=https://localhost:8443 npm run dev` proxies the API to a running server.
 
@@ -170,10 +174,12 @@ internal/
   server/       HTTP API and WebSocket gateway
   store/        Postgres and in-memory stores, SQL migrations
   osinfo/       OS facts (os-release, kernel, arch)
+  docgen/       generates docs/reference/restrictions.md from the catalog
 web/            admin console (Vue 3 + TypeScript + Vite), embedded in mdm-server
 deploy/         docker-compose stack
 packaging/      systemd unit, deb maintainer scripts, rpm spec
 scripts/        package builders and the CI install test
+docs/           documentation site (VitePress)
 docs/           fleet setup guide and demo script
 ```
 

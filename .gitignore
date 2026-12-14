@@ -5,3 +5,8 @@
 .env
 # Backups made by scripts/upgrade-server.sh (database dumps and deploy/.env)
 deploy/backups/
+
+# Documentation site (VitePress)
+docs/node_modules/
+docs/.vitepress/cache/
+docs/.vitepress/dist/

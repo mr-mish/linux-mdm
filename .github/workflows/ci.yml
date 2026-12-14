@@ -131,7 +131,7 @@ jobs:
           scripts/ci-install-test.sh ubuntu:24.04 ubuntu:22.04 debian:12 fedora:41 debian:12@arm64
       - name: Server image builds (console and agent packages included)
         run: docker build -q -t linux-mdm-server:ci . && docker run --rm linux-mdm-server:ci --version
-      - name: Docker Compose stack starts as documented (FLEET.md)
+      - name: Docker Compose stack starts as documented (docs/install/fleet.md)
         run: |
           bin/mdmctl keys init --out deploy/keys
           sudo chown -R 65532:65532 deploy/keys/server
@@ -150,3 +150,25 @@ jobs:
         with:
           name: linux-mdm-binaries
           path: dist/
+
+  # The documentation site must build; VitePress fails on dead links.
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      # actions/checkout can't fetch from SHA-256 repositories yet.
+      - name: Checkout (SHA-256 repository)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${{ github.repository }}"
+          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          git -c http.extraheader="AUTHORIZATION: basic $auth" fetch -q --depth=1 origin "${{ github.ref }}"
+          git checkout -q FETCH_HEAD
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: docs/package-lock.json
+      - name: Build the documentation site
+        run: cd docs && npm ci --no-audit --no-fund && npm run build

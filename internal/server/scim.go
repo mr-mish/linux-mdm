@@ -212,7 +212,7 @@ func primaryEmail(es []scimMulti) string {
 func (s *Server) handleSCIMServiceProviderConfig(w http.ResponseWriter, r *http.Request) {
 	scimJSON(w, http.StatusOK, map[string]any{
 		"schemas":          []string{"urn:ietf:params:scim:schemas:core:2.0:ServiceProviderConfig"},
-		"documentationUri": "https://github.com/mr-mish/linux-mdm/blob/main/docs/USERS.md",
+		"documentationUri": "https://github.com/mr-mish/linux-mdm/blob/main/docs/people/okta-scim.md",
 		"patch":            map[string]bool{"supported": true},
 		"bulk":             map[string]any{"supported": false, "maxOperations": 0, "maxPayloadSize": 0},
 		"filter":           map[string]any{"supported": true, "maxResults": scimMaxCount},

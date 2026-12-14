@@ -73,7 +73,7 @@ server admin (uses MDM_SERVER, MDM_ADMIN_TOKEN, MDM_CA_FILE):
   policy delete NAME
   audit list
 ` + lifecycleUsage + `
-tenants: a dedicated server per customer (uses MDM_CONTROL_URL, MDM_CONTROL_TOKEN; see docs/TENANTS.md):
+tenants: a dedicated server per customer (uses MDM_CONTROL_URL, MDM_CONTROL_TOKEN; see docs/operations/multi-tenancy.md):
   tenants list
   tenants create SLUG [--name NAME] [--region fra1] [--size s-1vcpu-2gb] [--ref main] [--wait]
   tenants show SLUG
