@@ -171,6 +171,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	}
 	d.Hostname, d.OSID, d.OSVersion, d.OSPretty = hello.Device.Hostname, hello.Device.OSID, hello.Device.OSVersion, hello.Device.OSPretty
 	d.Kernel, d.Arch, d.AgentVersion, d.MachineID = hello.Device.Kernel, hello.Device.Arch, hello.Device.AgentVersion, hello.Device.MachineID
+	d.Serial = hello.Device.Serial
 	d.Crypto = connCrypto(r.TLS, hello.Device)
 	if err := s.cfg.Store.UpdateDeviceInfo(ctx, d); err != nil {
 		log.Error("update device info", "err", err)

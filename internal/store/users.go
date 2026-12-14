@@ -56,6 +56,14 @@ type User struct {
 	Department  string `json:"department"`
 	Title       string `json:"title"`
 	Active      bool   `json:"active"`
+	// State is the lifecycle state: invited, active, suspended or
+	// deprovisioned. Active is true for invited and active users.
+	State string `json:"state"`
+	// DeprovisionedAt is when the user was deprovisioned.
+	DeprovisionedAt *time.Time `json:"deprovisioned_at,omitempty"`
+	// IdPDeleted is set when the identity provider deleted the user: the
+	// record stays for device history but SCIM no longer sees it.
+	IdPDeleted bool `json:"idp_deleted,omitempty"`
 	// Role is the console role given to the user directly. Groups can
 	// give a higher one; see the server's effective role.
 	Role   string `json:"role"`

@@ -139,22 +139,24 @@ func (p *Postgres) EnrollDevice(ctx context.Context, tokenHash []byte, d *Device
 	}
 	d.TenantID = tenantID
 	err = tx.QueryRow(ctx, `
-		INSERT INTO devices (id, tenant_id, hostname, os_id, os_version, os_pretty_name, kernel, arch, agent_version, machine_id, cert_serial)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-		RETURNING enrolled_at`,
-		d.ID, d.TenantID, d.Hostname, d.OSID, d.OSVersion, d.OSPretty, d.Kernel, d.Arch, d.AgentVersion, d.MachineID, d.CertSerial,
-	).Scan(&d.EnrolledAt)
+		INSERT INTO devices (id, tenant_id, hostname, os_id, os_version, os_pretty_name, kernel, arch, agent_version, machine_id, cert_serial, serial)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+		RETURNING enrolled_at, ownership`,
+		d.ID, d.TenantID, d.Hostname, d.OSID, d.OSVersion, d.OSPretty, d.Kernel, d.Arch, d.AgentVersion, d.MachineID, d.CertSerial, d.Serial,
+	).Scan(&d.EnrolledAt, &d.Ownership)
 	if err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
 }
 
-const deviceCols = `id, tenant_id, hostname, os_id, os_version, os_pretty_name, kernel, arch, agent_version, machine_id, cert_serial, enrolled_at, last_seen_at, revoked_at, retired_at, crypto`
+const deviceCols = `id, tenant_id, hostname, os_id, os_version, os_pretty_name, kernel, arch, agent_version, machine_id, cert_serial, enrolled_at, last_seen_at, revoked_at, retired_at, crypto,
+	serial, ownership, asset_tag, lost_at, lost_message, lost_phone, review_reason, replaced_by, prestage_id`
 
 func scanDevice(row pgx.Row) (*Device, error) {
 	var d Device
-	err := row.Scan(&d.ID, &d.TenantID, &d.Hostname, &d.OSID, &d.OSVersion, &d.OSPretty, &d.Kernel, &d.Arch, &d.AgentVersion, &d.MachineID, &d.CertSerial, &d.EnrolledAt, &d.LastSeenAt, &d.RevokedAt, &d.RetiredAt, &d.Crypto)
+	err := row.Scan(&d.ID, &d.TenantID, &d.Hostname, &d.OSID, &d.OSVersion, &d.OSPretty, &d.Kernel, &d.Arch, &d.AgentVersion, &d.MachineID, &d.CertSerial, &d.EnrolledAt, &d.LastSeenAt, &d.RevokedAt, &d.RetiredAt, &d.Crypto,
+		&d.Serial, &d.Ownership, &d.AssetTag, &d.LostAt, &d.LostMessage, &d.LostPhone, &d.ReviewReason, &d.ReplacedBy, &d.PrestageID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -194,8 +196,9 @@ func (p *Postgres) exec1(ctx context.Context, sql string, args ...any) error {
 }
 
 func (p *Postgres) UpdateDeviceInfo(ctx context.Context, d *Device) error {
-	return p.exec1(ctx, `UPDATE devices SET hostname=$2, os_id=$3, os_version=$4, os_pretty_name=$5, kernel=$6, arch=$7, agent_version=$8, machine_id=$9, crypto=$10 WHERE id=$1`,
-		d.ID, d.Hostname, d.OSID, d.OSVersion, d.OSPretty, d.Kernel, d.Arch, d.AgentVersion, d.MachineID, d.Crypto)
+	return p.exec1(ctx, `UPDATE devices SET hostname=$2, os_id=$3, os_version=$4, os_pretty_name=$5, kernel=$6, arch=$7, agent_version=$8, machine_id=$9, crypto=$10,
+		serial = CASE WHEN $11 = '' THEN serial ELSE $11 END WHERE id=$1`,
+		d.ID, d.Hostname, d.OSID, d.OSVersion, d.OSPretty, d.Kernel, d.Arch, d.AgentVersion, d.MachineID, d.Crypto, d.Serial)
 }
 
 func (p *Postgres) TouchDevice(ctx context.Context, id string, at time.Time) error {

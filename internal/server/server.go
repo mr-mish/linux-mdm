@@ -221,6 +221,25 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /v1/admin/scim/tokens", s.require(store.RoleAdmin, s.handleCreateSCIMToken))
 	m.HandleFunc("DELETE /v1/admin/scim/tokens/{id}", s.require(store.RoleAdmin, s.handleDeleteSCIMToken))
 	m.HandleFunc("PUT /v1/admin/devices/{id}/user", s.admin(s.handleSetDeviceUser))
+	m.HandleFunc("POST /v1/auth/invite", s.handleAcceptInvite)
+	m.HandleFunc("POST /v1/admin/users/{id}/invite", s.require(store.RoleAdmin, s.handleInviteUser))
+	m.HandleFunc("POST /v1/admin/users/{id}/suspend", s.require(store.RoleAdmin, s.handleSuspendUser))
+	m.HandleFunc("POST /v1/admin/users/{id}/activate", s.require(store.RoleAdmin, s.handleActivateUser))
+	m.HandleFunc("POST /v1/admin/users/{id}/deprovision", s.require(store.RoleAdmin, s.handleDeprovisionUser))
+	m.HandleFunc("GET /v1/admin/users/{id}/timeline", s.admin(s.handleUserTimeline))
+	m.HandleFunc("GET /v1/admin/settings/lifecycle", s.admin(s.handleGetLifecycle))
+	m.HandleFunc("PUT /v1/admin/settings/lifecycle", s.require(store.RoleAdmin, s.handlePutLifecycle))
+	m.HandleFunc("GET /v1/admin/devices/{id}/timeline", s.admin(s.handleDeviceTimeline))
+	m.HandleFunc("PUT /v1/admin/devices/{id}/details", s.admin(s.handleSetDeviceDetails))
+	m.HandleFunc("DELETE /v1/admin/devices/{id}/review", s.admin(s.handleClearReview))
+	m.HandleFunc("DELETE /v1/admin/devices/{id}", s.admin(s.handleDeleteDevice))
+	m.HandleFunc("GET /v1/admin/prestage", s.admin(s.handleListPrestages))
+	m.HandleFunc("POST /v1/admin/prestage", s.admin(s.handleCreatePrestage))
+	m.HandleFunc("POST /v1/admin/prestage/import", s.admin(s.handleImportPrestage))
+	m.HandleFunc("GET /v1/admin/prestage/{id}", s.admin(s.handleGetPrestage))
+	m.HandleFunc("PUT /v1/admin/prestage/{id}", s.admin(s.handleUpdatePrestage))
+	m.HandleFunc("DELETE /v1/admin/prestage/{id}", s.admin(s.handleDeletePrestage))
+	m.HandleFunc("POST /v1/admin/assignments/import", s.admin(s.handleImportAssignments))
 	s.scimRoutes(m)
 	m.HandleFunc("POST /v1/admin/enrollment-tokens", s.admin(s.handleCreateToken))
 	m.HandleFunc("GET /v1/admin/devices", s.admin(s.handleListDevices))
@@ -354,6 +373,7 @@ func (s *Server) handleEnroll(w http.ResponseWriter, r *http.Request) {
 		Arch:         req.Device.Arch,
 		AgentVersion: req.Device.AgentVersion,
 		MachineID:    req.Device.MachineID,
+		Serial:       req.Device.Serial,
 		CertSerial:   cert.SerialNumber.Text(16),
 	}
 	if err := s.cfg.Store.EnrollDevice(r.Context(), store.HashToken(req.Token), d); err != nil {
@@ -369,6 +389,11 @@ func (s *Server) handleEnroll(w http.ResponseWriter, r *http.Request) {
 		"hostname": d.Hostname, "os": d.OSPretty, "arch": d.Arch,
 	})
 	s.log.Info("device enrolled", "device", deviceID, "hostname", d.Hostname, "os", d.OSPretty, "arch", d.Arch)
+	// The same machine enrolling again takes over its old record; a new
+	// machine may have been pre-staged.
+	if !s.adoptPrevious(r.Context(), d) {
+		s.claimPrestage(r.Context(), d)
+	}
 	writeJSON(w, http.StatusOK, protocol.EnrollResponse{
 		DeviceID:        deviceID,
 		TenantID:        d.TenantID,
@@ -442,11 +467,15 @@ type DeviceView struct {
 	AgentManualUpdate bool `json:"agent_manual_update,omitempty"`
 	// User is the user the device is assigned to.
 	User *DeviceOwner `json:"user,omitempty"`
+	// State is the lifecycle state: enrolled, inactive, lost, revoked,
+	// retired or replaced.
+	State string `json:"state"`
 }
 
-func (s *Server) deviceView(d *store.Device, agentVer string) DeviceView {
+func (s *Server) deviceView(d *store.Device, agentVer string, inactive time.Duration) DeviceView {
 	out := version.Outdated(d.AgentVersion, agentVer)
-	return DeviceView{Device: *d, Online: s.hub.online(d.ID), AgentOutdated: out, AgentManualUpdate: out && !canSelfUpdate(d.AgentVersion)}
+	return DeviceView{Device: *d, Online: s.hub.online(d.ID), AgentOutdated: out, AgentManualUpdate: out && !canSelfUpdate(d.AgentVersion),
+		State: d.State(time.Now(), inactive)}
 }
 
 func (s *Server) handleListDevices(w http.ResponseWriter, r *http.Request) {
@@ -457,9 +486,10 @@ func (s *Server) handleListDevices(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]DeviceView, 0, len(devs))
 	agentVer := s.agentRelease().Version
+	inactive := s.lifecycle(r.Context()).inactiveAfter()
 	ix, _ := s.loadUsers(r.Context())
 	for _, d := range devs {
-		v := s.deviceView(&d, agentVer)
+		v := s.deviceView(&d, agentVer, inactive)
 		if ix != nil {
 			v.User = ix.ownerOf(d.ID)
 		}
@@ -480,7 +510,7 @@ func (s *Server) handleGetDevice(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "not_found", "device not found")
 		return
 	}
-	v := s.deviceView(d, s.agentRelease().Version)
+	v := s.deviceView(d, s.agentRelease().Version, s.lifecycle(r.Context()).inactiveAfter())
 	if ix, err := s.loadUsers(r.Context()); err == nil {
 		v.User = ix.ownerOf(d.ID)
 	}

@@ -38,7 +38,7 @@ server admin (uses MDM_SERVER, MDM_ADMIN_TOKEN, MDM_CA_FILE):
   devices list
   devices show DEVICE_ID                         declarations and inventory
   devices revoke DEVICE_ID
-  devices action DEVICE_ID lock|reenroll|retire|update_agent  queue a remote action [--wait]
+  devices action DEVICE_ID lock|reenroll|retire|update_agent|lost_mode|clear_lost_mode  queue a remote action [--wait]
   devices commands DEVICE_ID                     remote actions and their results
   agents versions                                server and agent versions, devices per agent version
   agents update DEVICE_ID|--all                  update agents to the version the server ships
@@ -72,7 +72,7 @@ server admin (uses MDM_SERVER, MDM_ADMIN_TOKEN, MDM_CA_FILE):
   policy flush NAME [--device ID]                clear run history so it runs again
   policy delete NAME
   audit list
-
+` + lifecycleUsage + `
 tenants: a dedicated server per customer (uses MDM_CONTROL_URL, MDM_CONTROL_TOKEN; see docs/TENANTS.md):
   tenants list
   tenants create SLUG [--name NAME] [--region fra1] [--size s-1vcpu-2gb] [--ref main] [--wait]
@@ -97,6 +97,9 @@ func main() {
 		os.Exit(2)
 	}
 	cmd, sub, args := os.Args[1], os.Args[2], os.Args[3:]
+	if lifecycleCommand(cmd, sub, args) {
+		return
+	}
 	switch cmd + " " + sub {
 	case "keys init":
 		keysInit(args)
@@ -424,23 +427,28 @@ func devicesList() {
 	var devs []server.DeviceView
 	call("GET", "/v1/admin/devices", nil, &devs)
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "DEVICE\tHOSTNAME\tOS\tARCH\tAGENT\tSTATE\tLAST SEEN")
+	fmt.Fprintln(w, "DEVICE\tHOSTNAME\tOS\tARCH\tAGENT\tSTATE\tUSER\tLAST SEEN")
 	for _, d := range devs {
-		state := "offline"
-		if d.Online {
-			state = "online"
+		state := d.State
+		if d.Managed() {
+			if d.Online {
+				state += ", online"
+			} else {
+				state += ", offline"
+			}
 		}
-		if d.RevokedAt != nil {
-			state = "revoked"
+		if d.ReviewReason != "" {
+			state += ", needs review"
 		}
-		if d.RetiredAt != nil {
-			state = "retired"
+		user := ""
+		if d.User != nil {
+			user = d.User.UserName
 		}
 		seen := "never"
 		if d.LastSeenAt != nil {
 			seen = time.Since(*d.LastSeenAt).Round(time.Second).String() + " ago"
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", d.ID, d.Hostname, d.OSPretty, d.Arch, d.AgentVersion, state, seen)
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", d.ID, d.Hostname, d.OSPretty, d.Arch, d.AgentVersion, state, user, seen)
 	}
 	w.Flush()
 }

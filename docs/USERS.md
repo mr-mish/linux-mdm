@@ -30,6 +30,11 @@ Removing someone from the group, deactivating them in Okta, or setting a
 new password ends their console sessions at once (sessions otherwise last
 12 hours). Five wrong passwords for a user name lock it for 15 minutes.
 
+Deactivating or deleting a user in Okta *deprovisions* them: the record
+stays (so their devices keep their history), SCIM no longer sees a
+deleted one, and the offboarding rule runs on their devices. See
+[LIFECYCLE.md](LIFECYCLE.md) for user states, invites and offboarding.
+
 **Passwords for Okta users.** Signing in with Okta (SSO) isn't built yet,
 so an admin sets a console password for each Okta user who should sign
 in (Users → the user → *Set password*). Okta never sends or sets these
@@ -108,6 +113,7 @@ criteria:
 | `user.title` | title |
 | `user.groups` | the user's groups, joined by `, ` (use *like*) |
 | `user.active` | `true` or `false` |
+| `user.state` | `invited`, `active`, `suspended` or `deprovisioned` |
 
 For example `user.department is Engineering` or `user.groups like MDM
 Admins`. Groups are re-evaluated whenever users, groups or assignments
@@ -122,7 +128,8 @@ Console API (bearer token = a session token or the admin token):
 - `GET|POST /v1/admin/users`, `GET|PUT|DELETE /v1/admin/users/{id}`, `PUT /v1/admin/users/{id}/password`
 - `GET|POST /v1/admin/user-groups`, `GET|PUT|DELETE /v1/admin/user-groups/{id}`
 - `GET /v1/admin/scim`, `POST /v1/admin/scim/tokens`, `DELETE /v1/admin/scim/tokens/{id}`
-- `PUT /v1/admin/devices/{id}/user` `{user_id}` (empty clears)
+- `PUT /v1/admin/devices/{id}/user` `{user_id}` (empty clears; a deprovisioned user is refused)
+- User states, invites and timelines: see [LIFECYCLE.md](LIFECYCLE.md)
 
 SCIM 2.0 (bearer token = a SCIM token), under `/scim/v2`:
 `ServiceProviderConfig`, `ResourceTypes`, `Schemas`, and `Users` and

@@ -354,6 +354,9 @@ func (s *Server) handleSCIMListUsers(w http.ResponseWriter, r *http.Request) {
 	}
 	var match []scimUser
 	for i := range ix.users {
+		if ix.users[i].IdPDeleted {
+			continue
+		}
 		ok, err := f.matchUser(&ix.users[i])
 		if err != nil {
 			scimErr(w, http.StatusBadRequest, "invalidFilter", err.Error())
@@ -375,7 +378,7 @@ func (s *Server) respondSCIMUser(w http.ResponseWriter, r *http.Request, status 
 		return
 	}
 	u := ix.byID[id]
-	if u == nil {
+	if u == nil || u.IdPDeleted {
 		scimErr(w, http.StatusNotFound, "", "user "+id+" not found")
 		return
 	}
@@ -400,6 +403,19 @@ func (s *Server) handleSCIMCreateUser(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := s.cfg.Store.CreateUser(ctx, s.cfg.TenantID, u); err != nil {
 		if errors.Is(err, store.ErrConflict) {
+			// A user the provider deleted earlier comes back as the same
+			// record, so their device history stays in one place.
+			if old, gerr := s.cfg.Store.GetUserByName(ctx, s.cfg.TenantID, u.UserName); gerr == nil && old.IdPDeleted {
+				before := *old
+				if err := applySCIMUser(&in, old); err != nil {
+					scimErr(w, http.StatusBadRequest, "invalidValue", err.Error())
+					return
+				}
+				old.Source, old.IdPDeleted = store.SourceSCIM, false
+				s.audit(ctx, actor(ctx), "user.restored", old.ID, map[string]any{"user_name": old.UserName, "source": "scim"})
+				s.saveSCIMUserStatus(w, r, &before, old, http.StatusCreated)
+				return
+			}
 			scimErr(w, http.StatusConflict, "uniqueness", "a user named "+u.UserName+" already exists")
 			return
 		}
@@ -414,7 +430,21 @@ func (s *Server) handleSCIMCreateUser(w http.ResponseWriter, r *http.Request) {
 
 // saveSCIMUser stores a changed user and does what follows from it.
 func (s *Server) saveSCIMUser(w http.ResponseWriter, r *http.Request, before, u *store.User) {
+	s.saveSCIMUserStatus(w, r, before, u, http.StatusOK)
+}
+
+// saveSCIMUserStatus is saveSCIMUser with the response status. A provider
+// switching a user off deprovisions them: the user can't sign in and
+// their devices get the offboarding rule.
+func (s *Server) saveSCIMUserStatus(w http.ResponseWriter, r *http.Request, before, u *store.User, status int) {
 	ctx := r.Context()
+	now := time.Now().UTC()
+	switch {
+	case !u.Active && (before.Active || before.IdPDeleted):
+		u.SetState(store.UserDeprovisioned, now)
+	case u.Active && (!before.Active || before.IdPDeleted):
+		u.SetState(store.UserActive, now)
+	}
 	if err := s.cfg.Store.UpdateUser(ctx, s.cfg.TenantID, u); err != nil {
 		if errors.Is(err, store.ErrConflict) {
 			scimErr(w, http.StatusConflict, "uniqueness", "a user named "+u.UserName+" already exists")
@@ -423,21 +453,18 @@ func (s *Server) saveSCIMUser(w http.ResponseWriter, r *http.Request, before, u 
 		scimErr(w, http.StatusInternalServerError, "", "could not save the user")
 		return
 	}
-	action := "user.updated"
-	if before.Active && !u.Active {
-		action = "user.deactivated"
-		_ = s.cfg.Store.DeleteUserSessions(ctx, s.cfg.TenantID, u.ID)
-	} else if !before.Active && u.Active {
-		action = "user.reactivated"
+	if u.State == before.State {
+		s.audit(ctx, actor(ctx), "user.updated", u.ID, map[string]any{"user_name": u.UserName, "source": "scim"})
+		s.userChanged(ctx)
+	} else {
+		s.afterUserState(ctx, u, before.State, "scim")
 	}
-	s.audit(ctx, actor(ctx), action, u.ID, map[string]any{"user_name": u.UserName, "source": "scim"})
-	s.userChanged(ctx)
-	s.respondSCIMUser(w, r, http.StatusOK, u.ID)
+	s.respondSCIMUser(w, r, status, u.ID)
 }
 
 func (s *Server) handleSCIMReplaceUser(w http.ResponseWriter, r *http.Request) {
 	u, err := s.cfg.Store.GetUser(r.Context(), s.cfg.TenantID, r.PathValue("id"))
-	if err != nil {
+	if err != nil || u.IdPDeleted {
 		scimErr(w, http.StatusNotFound, "", "user not found")
 		return
 	}
@@ -465,7 +492,7 @@ type scimPatch struct {
 
 func (s *Server) handleSCIMPatchUser(w http.ResponseWriter, r *http.Request) {
 	u, err := s.cfg.Store.GetUser(r.Context(), s.cfg.TenantID, r.PathValue("id"))
-	if err != nil {
+	if err != nil || u.IdPDeleted {
 		scimErr(w, http.StatusNotFound, "", "user not found")
 		return
 	}
@@ -618,15 +645,28 @@ func (s *Server) handleSCIMDeleteUser(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	id := r.PathValue("id")
 	u, err := s.cfg.Store.GetUser(ctx, s.cfg.TenantID, id)
-	if err != nil {
+	if err != nil || u.IdPDeleted {
 		scimErr(w, http.StatusNotFound, "", "user not found")
 		return
 	}
-	if err := s.cfg.Store.DeleteUser(ctx, s.cfg.TenantID, id); err != nil {
+	// The record stays, deprovisioned, so the devices it owned keep their
+	// history; SCIM no longer sees it. An admin can delete it for good.
+	before := *u
+	if gs, err := s.cfg.Store.ListUserGroups(ctx, s.cfg.TenantID); err == nil {
+		for _, g := range gs {
+			if containsString(g.Members, id) {
+				_ = s.cfg.Store.ChangeUserGroupMembers(ctx, s.cfg.TenantID, g.ID, nil, []string{id})
+			}
+		}
+	}
+	u.SetState(store.UserDeprovisioned, time.Now().UTC())
+	u.IdPDeleted = true
+	if err := s.cfg.Store.UpdateUser(ctx, s.cfg.TenantID, u); err != nil {
 		scimErr(w, http.StatusInternalServerError, "", "could not delete the user")
 		return
 	}
-	s.audit(ctx, actor(ctx), "user.deleted", id, map[string]any{"user_name": u.UserName, "source": "scim"})
+	s.audit(ctx, actor(ctx), "user.deleted", id, map[string]any{"user_name": u.UserName, "source": "scim", "kept": true})
+	s.afterUserState(ctx, u, before.State, "scim")
 	s.userChanged(ctx)
 	w.WriteHeader(http.StatusNoContent)
 }

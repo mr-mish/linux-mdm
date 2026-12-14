@@ -95,6 +95,7 @@ func TestMemory(t *testing.T) {
 	testPolicies(t, NewMemory())
 	testCommands(t, NewMemory())
 	testUsers(t, NewMemory())
+	testLifecycle(t, NewMemory())
 }
 
 func TestPostgres(t *testing.T) {
@@ -120,6 +121,7 @@ func TestPostgres(t *testing.T) {
 	testPolicies(t, p)
 	testCommands(t, p)
 	testUsers(t, p)
+	testLifecycle(t, p)
 
 	// The install ID is set once and then kept.
 	p.Pool.Exec(ctx, `DELETE FROM server_meta`)
