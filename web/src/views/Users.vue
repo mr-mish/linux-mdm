@@ -211,7 +211,7 @@ async function copy(text: string, what: string) {
       <h2>Connect Okta</h2>
       <ol class="steps">
         <li>In Okta, add the app <strong>SCIM 2.0 Test App (Header Auth)</strong> from the integration catalog, or turn on SCIM provisioning in your own app.</li>
-        <li>Under <em>Provisioning → Integration</em>, set the SCIM base URL and the API token below. Okta must be able to reach this URL over HTTPS with a publicly trusted certificate; see <code>docs/USERS.md</code> for putting a proxy in front.</li>
+        <li>Under <em>Provisioning → Integration</em>, set the SCIM base URL and the API token below. Okta must be able to reach this URL over HTTPS with a publicly trusted certificate; see <code>docs/people/okta-scim.md</code> for putting a proxy in front.</li>
         <li>Turn on <em>Create Users</em>, <em>Update User Attributes</em> and <em>Deactivate Users</em>, assign people or groups to the app, and use <em>Push Groups</em> for groups.</li>
         <li>Back here, give the pushed groups a role on the Groups tab, and set a password for people who should sign in.</li>
       </ol>

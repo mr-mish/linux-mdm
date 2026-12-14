@@ -1,6 +1,6 @@
 # One version for the server, the agent and its packages, from the VERSION
 # file. Bump it for each release: agents update themselves to the version
-# the server ships (see docs/UPGRADE.md).
+# the server ships (see docs/install/upgrade.md).
 VERSION ?= $(shell cat VERSION)
 PKG_VERSION ?= $(VERSION)
 # Every binary uses the FIPS 140-3 validated Go Cryptographic Module
@@ -9,7 +9,7 @@ export GOFIPS140 ?= v1.26.0
 LDFLAGS := -s -w -X github.com/mr-mish/linux-mdm/internal/version.Version=$(VERSION)
 ARCHES  := amd64 arm64
 
-.PHONY: all web build test test-pg cross packages deb rpm
+.PHONY: all web build test test-pg cross packages deb rpm docs docs-serve
 
 # Everything, including the web console that mdm-server embeds.
 all: web build
@@ -18,6 +18,16 @@ all: web build
 # builds and serves a note in place of the console.
 web:
 	cd web && npm ci --no-audit --no-fund && npm run build
+
+# The documentation site (VitePress, Node 20+) in docs/.vitepress/dist.
+# The restriction reference is generated from the Go catalog first.
+docs:
+	go run ./internal/docgen
+	cd docs && npm ci --no-audit --no-fund && npm run build
+
+# Live preview of the documentation on http://localhost:5173.
+docs-serve:
+	cd docs && npm ci --no-audit --no-fund && npm run dev
 
 build:
 	go build -trimpath -ldflags "$(LDFLAGS)" -o bin/ ./cmd/...

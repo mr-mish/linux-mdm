@@ -1,6 +1,6 @@
 // Command mdm-control is the tenant control plane: it creates a dedicated
 // Linux MDM server for each customer and runs their upgrades, key
-// rotations, suspension and deletion. See docs/TENANTS.md.
+// rotations, suspension and deletion. See docs/operations/multi-tenancy.md.
 package main
 
 import (
