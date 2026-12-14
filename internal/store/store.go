@@ -77,6 +77,9 @@ type CryptoPosture struct {
 	// PQRootKeyID is the ML-DSA-87 root the agent has pinned; empty means
 	// it verifies bundles with ed25519 only.
 	PQRootKeyID string `json:"pq_root_key_id,omitempty"`
+	// ServerCertAlgorithm is the server certificate's key algorithm as the
+	// agent saw it; empty for agents before 0.15.0.
+	ServerCertAlgorithm string `json:"server_cert_algorithm,omitempty"`
 	// SeenAt is when this posture was recorded; nil before the device
 	// first connected with a server that records it.
 	SeenAt *time.Time `json:"seen_at,omitempty"`

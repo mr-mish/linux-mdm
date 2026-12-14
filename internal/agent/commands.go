@@ -3,8 +3,7 @@ package agent
 import (
 	"bytes"
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
@@ -52,12 +51,6 @@ func LockSessions(h sys.Host) func(context.Context) error {
 		_, err := h.Run(ctx, nil, "loginctl", "lock-sessions")
 		return err
 	}
-}
-
-func (a *Agent) cert() tls.Certificate {
-	a.idMu.RLock()
-	defer a.idMu.RUnlock()
-	return a.ID.TLSCert
 }
 
 // done returns the results of commands already run, keyed by ID.
@@ -129,7 +122,7 @@ func (a *Agent) handleCommand(ctx context.Context, ws *websocket.Conn, raw json.
 		return send(ctx, ws, protocol.TypeCommandResult, res)
 
 	case "reenroll":
-		if err := a.renew(ctx, c.ID); err != nil {
+		if err := a.renew(ctx, c.ID, a.hasPQCA()); err != nil {
 			a.Log.Error("re-enrollment failed; keeping current identity", "err", err)
 			res := protocol.CommandResult{ID: c.ID, State: cmdFailed, Detail: err.Error()}
 			a.recordDone(res)
@@ -190,10 +183,19 @@ func (a *Agent) handleCommand(ctx context.Context, ws *websocket.Conn, raw json.
 	}
 }
 
+// hasPQCA reports whether the device trusts an ML-DSA-87 device CA.
+func (a *Agent) hasPQCA() bool {
+	a.idMu.RLock()
+	defer a.idMu.RUnlock()
+	return a.ID.PQCA != nil
+}
+
 // renew gets a certificate for a new key over the current mTLS identity
 // and switches to it. The old key keeps working until the server answers.
-func (a *Agent) renew(ctx context.Context, commandID string) error {
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+// With pq the key is ML-DSA-87; without a command ID that asks the server
+// to move the device to its ML-DSA-87 CA.
+func (a *Agent) renew(ctx context.Context, commandID string, pq bool) error {
+	key, err := pki.NewDeviceKey(pq)
 	if err != nil {
 		return err
 	}
@@ -205,7 +207,7 @@ func (a *Agent) renew(ctx context.Context, commandID string) error {
 	if err != nil {
 		return err
 	}
-	body, _ := json.Marshal(protocol.RenewRequest{CommandID: commandID, CSR: csr})
+	body, _ := json.Marshal(protocol.RenewRequest{CommandID: commandID, CSR: csr, PQ: pq && commandID == ""})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(a.ID.ServerURL, "/")+"/v1/renew", bytes.NewReader(body))
 	if err != nil {
 		return err
@@ -230,8 +232,28 @@ func (a *Agent) renew(ctx context.Context, commandID string) error {
 	if err != nil {
 		return err
 	}
+	// The issuing CA: the ECDSA one, the ML-DSA-87 one we already trust,
+	// or a new ML-DSA-87 one sent over this mTLS connection, which the
+	// pinned ECDSA CA authenticated.
+	issuer := a.ID.CA
+	var newPQCA *x509.Certificate
+	switch {
+	case len(rr.PQCA) > 0:
+		if newPQCA, err = pki.ParseCertPEM(rr.PQCA); err != nil {
+			return fmt.Errorf("ML-DSA-87 CA: %w", err)
+		}
+		if _, ok := newPQCA.PublicKey.(*mldsa.PublicKey); !ok || !newPQCA.IsCA {
+			return errors.New("the server sent an ML-DSA-87 CA that is not one")
+		}
+		if old := a.pqCA(); old != nil && !old.Equal(newPQCA) {
+			return errors.New("the server sent a different ML-DSA-87 CA from the one this device trusts")
+		}
+		issuer = newPQCA
+	case pq && commandID == "":
+		return errors.New("the server did not issue an ML-DSA-87 certificate")
+	}
 	pool := x509.NewCertPool()
-	pool.AddCert(a.ID.CA)
+	pool.AddCert(issuer)
 	if _, err := cert.Verify(x509.VerifyOptions{Roots: pool, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}); err != nil {
 		return fmt.Errorf("new certificate does not verify: %w", err)
 	}
@@ -247,8 +269,14 @@ func (a *Agent) renew(ctx context.Context, commandID string) error {
 		return err
 	}
 	// The server has already switched to the new certificate, so the files
-	// are written straight away. Key first: a crash in between leaves a
-	// mismatched pair that LoadIdentity reports, never a silent old key.
+	// are written straight away. The CA first, so the new chain is always
+	// trusted; then the key: a crash in between leaves a mismatched pair
+	// that LoadIdentity reports, never a silent old key.
+	if newPQCA != nil {
+		if err := sys.WriteFileAtomic(filepath.Join(a.Dir, filePQCA), rr.PQCA, 0o644); err != nil {
+			return err
+		}
+	}
 	if err := sys.WriteFileAtomic(filepath.Join(a.Dir, fileKey), keyPEM, 0o600); err != nil {
 		return err
 	}
@@ -257,8 +285,17 @@ func (a *Agent) renew(ctx context.Context, commandID string) error {
 	}
 	a.idMu.Lock()
 	a.ID.TLSCert = pair
+	if newPQCA != nil {
+		a.ID.PQCA = newPQCA
+	}
 	a.idMu.Unlock()
 	return nil
+}
+
+func (a *Agent) pqCA() *x509.Certificate {
+	a.idMu.RLock()
+	defer a.idMu.RUnlock()
+	return a.ID.PQCA
 }
 
 // forget removes the enrollment and everything the agent stored. The
@@ -270,7 +307,7 @@ func (a *Agent) forget() error {
 	// enrollment.json first: its absence marks the device as not enrolled.
 	var errs []error
 	a.clearUpdate()
-	for _, f := range []string{fileState, fileKey, fileCert, fileCA, fileBundle, fileSeen, fileCommands} {
+	for _, f := range []string{fileState, fileKey, fileCert, fileCA, filePQCA, fileBundle, fileSeen, fileCommands} {
 		if err := os.Remove(filepath.Join(a.Dir, f)); err != nil && !os.IsNotExist(err) {
 			errs = append(errs, err)
 		}

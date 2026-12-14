@@ -116,6 +116,12 @@ func run(log *slog.Logger, listen, publicURL, dbURL, dataDir, keysDir, adminToke
 		}
 		return fmt.Errorf("device CA: %w", err)
 	}
+	// The ML-DSA-87 device CA sits beside the ECDSA one. Agents from
+	// 0.15.0 move to it on their own; older agents keep the ECDSA CA.
+	pqCA, err := pki.LoadOrCreatePQCA(dataDir)
+	if err != nil {
+		return fmt.Errorf("ML-DSA-87 device CA: %w", err)
+	}
 
 	var hosts []string
 	for _, h := range strings.Split(extraHosts, ",") {
@@ -130,6 +136,7 @@ func run(log *slog.Logger, listen, publicURL, dbURL, dataDir, keysDir, adminToke
 		AdminToken:   adminToken,
 		Store:        st,
 		CA:           ca,
+		PQCA:         pqCA,
 		Signer:       k.Signer,
 		RootPublic:   k.Root.PublicKey,
 		TenantID:     k.Root.TenantID,
@@ -146,7 +153,7 @@ func run(log *slog.Logger, listen, publicURL, dbURL, dataDir, keysDir, adminToke
 		return err
 	}
 	log.Info("linux-mdm server listening", "addr", ln.Addr().String(), "public_url", publicURL, "version", version.Version,
-		"tenant", k.Root.TenantID, "signing_key", k.Signer.Cert.KeyID, "signing_key_expires", k.Signer.Cert.NotAfter, "ca_sha256", ca.Fingerprint(), "console", web.Console() != nil, "downloads", downloadsDir,
+		"tenant", k.Root.TenantID, "signing_key", k.Signer.Cert.KeyID, "signing_key_expires", k.Signer.Cert.NotAfter, "ca_sha256", ca.Fingerprint(), "pq_ca_sha384", pki.Fingerprint384(pqCA.Cert), "console", web.Console() != nil, "downloads", downloadsDir,
 		"crypto", pki.FIPSState().String(), "signing", signingKind(k))
 	return srv.Serve(ctx, ln)
 }

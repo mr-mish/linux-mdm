@@ -117,6 +117,7 @@ func runDevice(t *testing.T, ctx context.Context, dir, deviceID string, connectN
 		t.Fatal(err)
 	}
 	id.GatewayURL = strings.Replace(connectNode.url, "https://", "wss://", 1) + "/v1/ws"
+	id.ServerURL = connectNode.url
 	vp := &valuePlugin{}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	verifier, err := id.Verifier(dir)

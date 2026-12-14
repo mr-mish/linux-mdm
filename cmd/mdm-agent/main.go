@@ -107,8 +107,15 @@ func main() {
 			if pq == "" {
 				pq = "none yet (ed25519 only until the server sends one)"
 			}
-			fmt.Printf("device_id:  %s\ntenant_id:  %s\nserver:     %s\ngateway:    %s\nroot_key:   %s\npq_root:    %s (ML-DSA-87)\ncrypto:     %s\n",
-				e.DeviceID, e.TenantID, e.ServerURL, e.GatewayURL, signing.KeyID(e.RootPublic), pq, pki.FIPSState())
+			cert := "unknown"
+			if id, err := agent.LoadIdentity(*stateDir); err == nil && id.TLSCert.Leaf != nil {
+				cert = pki.KeyAlgorithm(id.TLSCert.Leaf)
+				if id.PQCA == nil {
+					cert += " (moves to ML-DSA-87 once the server has an ML-DSA-87 CA)"
+				}
+			}
+			fmt.Printf("device_id:  %s\ntenant_id:  %s\nserver:     %s\ngateway:    %s\nroot_key:   %s\npq_root:    %s (ML-DSA-87)\ncert:       %s\ncrypto:     %s\n",
+				e.DeviceID, e.TenantID, e.ServerURL, e.GatewayURL, signing.KeyID(e.RootPublic), pq, cert, pki.FIPSState())
 		}
 	case "policy":
 		err = runPolicy(ctx, *stateDir, flag.Args()[1:])

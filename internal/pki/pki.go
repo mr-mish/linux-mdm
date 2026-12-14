@@ -6,8 +6,10 @@ import (
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/sha512"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -32,12 +34,41 @@ func serial() (*big.Int, error) {
 	return rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
 }
 
-// NewCA creates a self-signed CA.
+// NewCA creates a self-signed ECDSA P-256 CA.
 func NewCA(commonName string, validFor time.Duration) (*CA, error) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return nil, err
 	}
+	return newCA(commonName, validFor, key)
+}
+
+// NewPQCA creates a self-signed ML-DSA-87 CA. Its server and device
+// certificates use ML-DSA-87 keys too.
+func NewPQCA(commonName string, validFor time.Duration) (*CA, error) {
+	key, err := mldsa.GenerateKey(mldsa.MLDSA87())
+	if err != nil {
+		return nil, err
+	}
+	return newCA(commonName, validFor, key)
+}
+
+// PostQuantum reports whether the CA signs with ML-DSA.
+func (ca *CA) PostQuantum() bool {
+	_, ok := ca.Key.(*mldsa.PrivateKey)
+	return ok
+}
+
+// newLeafKey makes a key for a certificate this CA issues: ML-DSA-87
+// under an ML-DSA CA, ECDSA P-256 otherwise.
+func (ca *CA) newLeafKey() (crypto.Signer, error) {
+	if ca.PostQuantum() {
+		return mldsa.GenerateKey(mldsa.MLDSA87())
+	}
+	return ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+}
+
+func newCA(commonName string, validFor time.Duration, key crypto.Signer) (*CA, error) {
 	sn, err := serial()
 	if err != nil {
 		return nil, err
@@ -53,7 +84,7 @@ func NewCA(commonName string, validFor time.Duration) (*CA, error) {
 		IsCA:                  true,
 		MaxPathLenZero:        true,
 	}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, key.Public(), key)
 	if err != nil {
 		return nil, err
 	}
@@ -74,10 +105,17 @@ func Fingerprint(c *x509.Certificate) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// Fingerprint384 returns the hex SHA-384 of a certificate's DER bytes. It
+// pins the ML-DSA-87 device CA in enrollment strings.
+func Fingerprint384(c *x509.Certificate) string {
+	sum := sha512.Sum384(c.Raw)
+	return hex.EncodeToString(sum[:])
+}
+
 // IssueServerCert issues a TLS server certificate for the given DNS names
 // and IP addresses.
 func (ca *CA) IssueServerCert(hosts []string, validFor time.Duration) (tls.Certificate, error) {
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := ca.newLeafKey()
 	if err != nil {
 		return tls.Certificate{}, err
 	}
@@ -101,11 +139,35 @@ func (ca *CA) IssueServerCert(hosts []string, validFor time.Duration) (tls.Certi
 			tmpl.DNSNames = append(tmpl.DNSNames, h)
 		}
 	}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, ca.Cert, &key.PublicKey, ca.Key)
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, ca.Cert, key.Public(), ca.Key)
 	if err != nil {
 		return tls.Certificate{}, err
 	}
-	return tls.Certificate{Certificate: [][]byte{der, ca.Cert.Raw}, PrivateKey: key}, nil
+	leaf, err := x509.ParseCertificate(der)
+	if err != nil {
+		return tls.Certificate{}, err
+	}
+	return tls.Certificate{Certificate: [][]byte{der, ca.Cert.Raw}, PrivateKey: key, Leaf: leaf}, nil
+}
+
+// NewDeviceKey makes a device key: ML-DSA-87 when pq is set, otherwise
+// ECDSA P-256.
+func NewDeviceKey(pq bool) (crypto.Signer, error) {
+	if pq {
+		return mldsa.GenerateKey(mldsa.MLDSA87())
+	}
+	return ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+}
+
+// CSRPostQuantum reports whether a DER certificate request is for an
+// ML-DSA key.
+func CSRPostQuantum(der []byte) bool {
+	csr, err := x509.ParseCertificateRequest(der)
+	if err != nil {
+		return false
+	}
+	_, ok := csr.PublicKey.(*mldsa.PublicKey)
+	return ok
 }
 
 // SignDeviceCSR issues a client certificate for a device. The subject is
@@ -137,6 +199,11 @@ func (ca *CA) SignDeviceCSR(csrDER []byte, deviceID string, validFor time.Durati
 		return nil, err
 	}
 	return x509.ParseCertificate(der)
+}
+
+// Issued reports whether c was signed by this CA.
+func (ca *CA) Issued(c *x509.Certificate) bool {
+	return c != nil && c.CheckSignatureFrom(ca.Cert) == nil
 }
 
 // Pool returns a cert pool containing only this CA.
@@ -188,9 +255,26 @@ func ParseKeyPEM(b []byte) (crypto.Signer, error) {
 	return s, nil
 }
 
-// LoadOrCreateCA loads ca.crt/ca.key from dir, creating them if absent.
+// LoadOrCreateCA loads the ECDSA device CA (ca.crt/ca.key) from dir,
+// creating it if absent.
 func LoadOrCreateCA(dir string) (*CA, error) {
-	certPath, keyPath := filepath.Join(dir, "ca.crt"), filepath.Join(dir, "ca.key")
+	return loadOrCreate(dir, "ca", func() (*CA, error) { return NewCA("linux-mdm device CA", 10*365*24*time.Hour) })
+}
+
+// LoadOrCreatePQCA loads the ML-DSA-87 device CA (pq-ca.crt/pq-ca.key)
+// from dir, creating it if absent.
+func LoadOrCreatePQCA(dir string) (*CA, error) {
+	ca, err := loadOrCreate(dir, "pq-ca", func() (*CA, error) {
+		return NewPQCA("linux-mdm device CA (ML-DSA-87)", 10*365*24*time.Hour)
+	})
+	if err == nil && !ca.PostQuantum() {
+		return nil, errors.New("pq-ca.key is not an ML-DSA key")
+	}
+	return ca, err
+}
+
+func loadOrCreate(dir, name string, create func() (*CA, error)) (*CA, error) {
+	certPath, keyPath := filepath.Join(dir, name+".crt"), filepath.Join(dir, name+".key")
 	if cb, err := os.ReadFile(certPath); err == nil {
 		kb, err := os.ReadFile(keyPath)
 		if err != nil {
@@ -208,7 +292,7 @@ func LoadOrCreateCA(dir string) (*CA, error) {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	ca, err := NewCA("linux-mdm device CA", 10*365*24*time.Hour)
+	ca, err := create()
 	if err != nil {
 		return nil, err
 	}

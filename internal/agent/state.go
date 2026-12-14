@@ -19,9 +19,12 @@ const DefaultStateDir = "/var/lib/linux-mdm"
 
 // Files in the state directory.
 const (
-	fileKey   = "device.key"
-	fileCert  = "device.crt"
-	fileCA    = "ca.crt"
+	fileKey  = "device.key"
+	fileCert = "device.crt"
+	fileCA   = "ca.crt"
+	// filePQCA is the ML-DSA-87 device CA, present once the device
+	// certificate comes from it (agents from 0.15.0).
+	filePQCA  = "pq-ca.crt"
 	fileState = "enrollment.json"
 )
 
@@ -52,6 +55,9 @@ type Identity struct {
 	Enrollment
 	TLSCert tls.Certificate
 	CA      *x509.Certificate
+	// PQCA is the ML-DSA-87 device CA, or nil before the device moved to
+	// it. The agent then also trusts the server's ML-DSA-87 chain.
+	PQCA *x509.Certificate
 }
 
 // ErrNotEnrolled is returned when the state directory has no identity.
@@ -78,7 +84,15 @@ func LoadIdentity(dir string) (*Identity, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Identity{Enrollment: e, TLSCert: cert, CA: ca}, nil
+	id := &Identity{Enrollment: e, TLSCert: cert, CA: ca}
+	if b, err := os.ReadFile(filepath.Join(dir, filePQCA)); err == nil {
+		if id.PQCA, err = pki.ParseCertPEM(b); err != nil {
+			return nil, fmt.Errorf("%s: %w", filePQCA, err)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	return id, nil
 }
 
 // IsEnrolled reports whether dir holds an enrollment.

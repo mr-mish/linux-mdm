@@ -202,7 +202,8 @@ func (s *Server) handleCommandResult(ctx context.Context, d *store.Device, raw j
 }
 
 // handleRenew issues a new device certificate for a pending re-enroll
-// command. The old certificate stops working immediately.
+// command, or (without a command) moves a device to the ML-DSA-87 CA. The
+// old certificate stops working immediately.
 func (s *Server) handleRenew(w http.ResponseWriter, r *http.Request) {
 	d := s.authDevice(w, r)
 	if d == nil {
@@ -213,12 +214,30 @@ func (s *Server) handleRenew(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "bad_request", "invalid JSON body")
 		return
 	}
-	c, err := s.cfg.Store.GetCommand(r.Context(), req.CommandID)
-	if err != nil || c.DeviceID != d.ID || c.Action != store.ActionReenroll || !c.Open() {
-		writeErr(w, http.StatusForbidden, "no_reenroll", "no pending re-enroll command for this device")
-		return
+	var c *store.Command
+	if req.CommandID == "" && req.PQ {
+		// Re-key to ML-DSA-87: only into the PQ CA, and only once.
+		current, _ := deviceFromTLS(r)
+		switch {
+		case s.cfg.PQCA == nil:
+			writeErr(w, http.StatusForbidden, "no_pq_ca", "this server has no ML-DSA-87 device CA")
+			return
+		case s.cfg.PQCA.Issued(current):
+			writeErr(w, http.StatusConflict, "already_pq", "the device certificate is already ML-DSA-87")
+			return
+		case !pki.CSRPostQuantum(req.CSR):
+			writeErr(w, http.StatusBadRequest, "bad_csr", "an ML-DSA-87 key is required")
+			return
+		}
+	} else {
+		var err error
+		c, err = s.cfg.Store.GetCommand(r.Context(), req.CommandID)
+		if err != nil || c.DeviceID != d.ID || c.Action != store.ActionReenroll || !c.Open() {
+			writeErr(w, http.StatusForbidden, "no_reenroll", "no pending re-enroll command for this device")
+			return
+		}
 	}
-	cert, err := s.cfg.CA.SignDeviceCSR(req.CSR, d.ID, s.cfg.DeviceCertValidity)
+	cert, pqCA, err := s.signDevice(req.CSR, d.ID)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, "bad_csr", err.Error())
 		return
@@ -228,9 +247,14 @@ func (s *Server) handleRenew(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "internal", "could not store certificate")
 		return
 	}
-	_ = s.cfg.Store.UpdateCommand(r.Context(), c.ID, store.CmdSucceeded, "new certificate "+serial)
-	s.audit(r.Context(), "device:"+d.ID, "device.action.reenroll.succeeded", d.ID, map[string]string{"command": c.ID, "cert_serial": serial})
-	writeJSON(w, http.StatusOK, protocol.RenewResponse{Certificate: pki.EncodeCertPEM(cert)})
+	if c != nil {
+		_ = s.cfg.Store.UpdateCommand(r.Context(), c.ID, store.CmdSucceeded, "new certificate "+serial)
+		s.audit(r.Context(), "device:"+d.ID, "device.action.reenroll.succeeded", d.ID, map[string]string{"command": c.ID, "cert_serial": serial})
+	} else {
+		s.audit(r.Context(), "device:"+d.ID, "device.rekeyed", d.ID, map[string]string{"cert_serial": serial, "algorithm": pki.KeyAlgorithm(cert)})
+		s.log.Info("device moved to an ML-DSA-87 certificate", "device", d.ID)
+	}
+	writeJSON(w, http.StatusOK, protocol.RenewResponse{Certificate: pki.EncodeCertPEM(cert), PQCA: pqCA})
 	// Drop the connection made with the old certificate. The agent
 	// normally reconnects with the new one first, which replaces it.
 	old := s.hub.get(d.ID)

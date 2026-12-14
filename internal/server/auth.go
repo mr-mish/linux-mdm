@@ -5,11 +5,13 @@ import (
 	"crypto/pbkdf2"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/sha512"
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash"
 	"net/http"
 	"strconv"
 	"strings"
@@ -143,41 +145,60 @@ func (s *Server) require(role string, h http.HandlerFunc) http.HandlerFunc {
 // --- passwords ---
 
 const (
-	pbkdf2Iter    = 600_000
+	// PBKDF2-HMAC-SHA-512 (SHA-512 meets CNSA 2.0's SHA-384-or-better)
+	// at OWASP's recommended iteration count for it.
+	pbkdf2Scheme  = "pbkdf2-sha512"
+	pbkdf2Iter    = 210_000
 	minPasswordLn = 10
 )
 
-// hashPassword returns "pbkdf2-sha256$<iter>$<salt>$<key>".
+// hashPassword returns "pbkdf2-sha512$<iter>$<salt>$<key>".
 func hashPassword(pw string) (string, error) {
 	salt := make([]byte, 16)
 	if _, err := rand.Read(salt); err != nil {
 		return "", err
 	}
-	key, err := pbkdf2.Key(sha256.New, pw, salt, pbkdf2Iter, 32)
+	key, err := pbkdf2.Key(sha512.New, pw, salt, pbkdf2Iter, 64)
 	if err != nil {
 		return "", err
 	}
 	enc := base64.RawStdEncoding
-	return fmt.Sprintf("pbkdf2-sha256$%d$%s$%s", pbkdf2Iter, enc.EncodeToString(salt), enc.EncodeToString(key)), nil
+	return fmt.Sprintf("%s$%d$%s$%s", pbkdf2Scheme, pbkdf2Iter, enc.EncodeToString(salt), enc.EncodeToString(key)), nil
 }
 
-func checkPassword(hash, pw string) bool {
-	parts := strings.Split(hash, "$")
-	if len(parts) != 4 || parts[0] != "pbkdf2-sha256" {
-		return false
+// checkPassword checks pw against the stored hash. It also accepts the
+// "pbkdf2-sha256" hashes of servers before 0.15.0; stale reports that the
+// hash should be replaced with a current one.
+func checkPassword(stored, pw string) (ok, stale bool) {
+	parts := strings.Split(stored, "$")
+	if len(parts) != 4 {
+		return false, false
+	}
+	var h func() hash.Hash
+	switch parts[0] {
+	case pbkdf2Scheme:
+		h = sha512.New
+	case "pbkdf2-sha256":
+		h, stale = sha256.New, true
+	default:
+		return false, false
 	}
 	iter, err := strconv.Atoi(parts[1])
 	if err != nil || iter < 1 {
-		return false
+		return false, false
 	}
+	stale = stale || iter < pbkdf2Iter
 	enc := base64.RawStdEncoding
 	salt, err1 := enc.DecodeString(parts[2])
 	want, err2 := enc.DecodeString(parts[3])
 	if err1 != nil || err2 != nil {
-		return false
+		return false, false
 	}
-	got, err := pbkdf2.Key(sha256.New, pw, salt, iter, len(want))
-	return err == nil && subtle.ConstantTimeCompare(got, want) == 1
+	got, err := pbkdf2.Key(h, pw, salt, iter, len(want))
+	if err != nil || subtle.ConstantTimeCompare(got, want) != 1 {
+		return false, false
+	}
+	return true, stale
 }
 
 func checkNewPassword(pw string) error {
@@ -279,7 +300,8 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if err == nil && u.PasswordHash != "" {
 		hash = u.PasswordHash
 	}
-	if !checkPassword(hash, req.Password) || err != nil || u.PasswordHash == "" {
+	ok, stale := checkPassword(hash, req.Password)
+	if !ok || err != nil || u.PasswordHash == "" {
 		s.logins.failed(key, now)
 		s.audit(ctx, "anonymous", "user.sign_in_failed", key, nil)
 		writeErr(w, http.StatusUnauthorized, "unauthorized", "wrong user name or password")
@@ -291,6 +313,12 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.logins.reset(key)
+	if stale {
+		// Move the hash to PBKDF2-HMAC-SHA-512 now that we have the password.
+		if err := s.setPassword(ctx, u.ID, req.Password); err != nil {
+			s.log.Error("rehash password", "user", u.ID, "err", err)
+		}
+	}
 	resp, err := s.startSession(ctx, u, role)
 	if err != nil {
 		s.log.Error("create session failed", "err", err)
@@ -349,7 +377,7 @@ func (s *Server) handleChangeOwnPassword(w http.ResponseWriter, r *http.Request)
 		writeErr(w, http.StatusNotFound, "not_found", "user not found")
 		return
 	}
-	if !checkPassword(u.PasswordHash, req.Current) {
+	if ok, _ := checkPassword(u.PasswordHash, req.Current); !ok {
 		writeErr(w, http.StatusForbidden, "wrong_password", "the current password is wrong")
 		return
 	}
