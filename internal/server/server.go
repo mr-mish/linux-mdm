@@ -126,6 +126,18 @@ func New(cfg Config) (*Server, error) {
 	if err := cfg.Signer.Cert.Verify(cfg.RootPublic, cfg.TenantID, time.Now()); err != nil {
 		return nil, fmt.Errorf("signing certificate does not verify against the root key: %w", err)
 	}
+	if cfg.Signer.PQKey != nil {
+		if cfg.Signer.Endorsement == nil {
+			return nil, errors.New("an ML-DSA-87 signing key needs the root endorsement")
+		}
+		pqRoot, err := cfg.Signer.Endorsement.Verify(cfg.RootPublic, cfg.TenantID)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := cfg.Signer.Cert.VerifyPQ(pqRoot, cfg.TenantID); err != nil {
+			return nil, fmt.Errorf("signing certificate does not verify against the ML-DSA-87 root: %w", err)
+		}
+	}
 	u, err := url.Parse(cfg.PublicURL)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" {
 		return nil, fmt.Errorf("public URL must be https://host[:port], got %q", cfg.PublicURL)
@@ -383,12 +395,13 @@ func (s *Server) handleEnroll(w http.ResponseWriter, r *http.Request) {
 		s.claimPrestage(r.Context(), d)
 	}
 	writeJSON(w, http.StatusOK, protocol.EnrollResponse{
-		DeviceID:    deviceID,
-		TenantID:    d.TenantID,
-		Certificate: pki.EncodeCertPEM(cert),
-		CA:          pki.EncodeCertPEM(s.cfg.CA.Cert),
-		RootPublic:  s.cfg.RootPublic,
-		GatewayURL:  strings.Replace(strings.TrimRight(s.cfg.PublicURL, "/"), "https://", "wss://", 1) + "/v1/ws",
+		DeviceID:        deviceID,
+		TenantID:        d.TenantID,
+		Certificate:     pki.EncodeCertPEM(cert),
+		CA:              pki.EncodeCertPEM(s.cfg.CA.Cert),
+		RootPublic:      s.cfg.RootPublic,
+		RootEndorsement: s.cfg.Signer.Endorsement,
+		GatewayURL:      strings.Replace(strings.TrimRight(s.cfg.PublicURL, "/"), "https://", "wss://", 1) + "/v1/ws",
 	})
 }
 

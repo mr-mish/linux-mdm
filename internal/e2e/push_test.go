@@ -105,14 +105,28 @@ func startDevice(t *testing.T, ctx context.Context, enrollNode, connectNode *env
 	if err != nil {
 		t.Fatal(err)
 	}
-	id, _ := agent.LoadIdentity(dir)
+	return runDevice(t, ctx, dir, enr.DeviceID, connectNode, host)
+}
+
+// runDevice starts the agent of an enrolled device in dir, connected to
+// connectNode.
+func runDevice(t *testing.T, ctx context.Context, dir, deviceID string, connectNode *env, host string) *device {
+	t.Helper()
+	id, err := agent.LoadIdentity(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
 	id.GatewayURL = strings.Replace(connectNode.url, "https://", "wss://", 1) + "/v1/ws"
 	vp := &valuePlugin{}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	verifier, err := id.Verifier(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
 	eng, err := agent.NewEngine(&agent.Engine{
 		Dir:      dir,
-		DeviceID: enr.DeviceID,
-		Verifier: &signing.Verifier{RootPub: id.RootPublic, TenantID: id.TenantID},
+		DeviceID: deviceID,
+		Verifier: verifier,
 		Plugins:  map[string]plugin.Plugin{vp.Domain(): vp},
 		Facts: func() map[string]any {
 			m := map[string]any{"os.id": "debian"}
@@ -131,7 +145,7 @@ func startDevice(t *testing.T, ctx context.Context, enrollNode, connectNode *env
 	if err := os.MkdirAll(fake.Path("/etc"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	d := &device{id: enr.DeviceID, plugin: vp, engine: eng, dir: dir, locks: &atomic.Int32{}, runErr: make(chan error, 1), host: fake}
+	d := &device{id: deviceID, plugin: vp, engine: eng, dir: dir, locks: &atomic.Int32{}, runErr: make(chan error, 1), host: fake}
 	a := &agent.Agent{ID: id, Info: info(host, "debian", "arm64"), Log: log, Engine: eng, MaxBackoff: 200 * time.Millisecond,
 		Dir: dir, Lock: func(context.Context) error { d.locks.Add(1); return nil },
 		Lost: &agent.LostMode{Host: fake, Dir: dir, Log: log, Every: 50 * time.Millisecond}}

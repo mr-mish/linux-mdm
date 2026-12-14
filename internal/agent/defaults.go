@@ -15,7 +15,6 @@ import (
 	"github.com/mr-mish/linux-mdm/internal/osinfo"
 	"github.com/mr-mish/linux-mdm/internal/plugin"
 	"github.com/mr-mish/linux-mdm/internal/plugins/registry"
-	"github.com/mr-mish/linux-mdm/internal/signing"
 	"github.com/mr-mish/linux-mdm/internal/sys"
 	"github.com/mr-mish/linux-mdm/internal/version"
 )
@@ -105,10 +104,14 @@ func NewDefault(id *Identity, stateDir string, interval time.Duration, log *slog
 	a := &Agent{ID: id, Info: osinfo.Collect, Log: log, Dir: stateDir, Lock: LockSessions(sys.Real{}), Control: true,
 		Updater: &Updater{Host: sys.Real{}, Current: version.Version},
 		Lost:    &LostMode{Host: sys.Real{}, Dir: stateDir, Log: log}}
+	verifier, err := id.Verifier(stateDir)
+	if err != nil {
+		return nil, err
+	}
 	eng, err := NewEngine(&Engine{
 		Dir:      stateDir,
 		DeviceID: id.DeviceID,
-		Verifier: &signing.Verifier{RootPub: id.RootPublic, TenantID: id.TenantID},
+		Verifier: verifier,
 		Plugins:  DefaultPlugins(sys.Real{}, a.Probe()),
 		Facts:    LoginFacts(stateDir, Facts, Sessions, ConsoleUser),
 		Interval: interval,

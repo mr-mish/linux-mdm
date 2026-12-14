@@ -348,6 +348,18 @@ useCatalog()
             </template>
             <template v-else>Not reported (agent before 0.12.0)</template>
           </dd>
+          <dt>Profile signing</dt>
+          <dd>
+            <template v-if="d.crypto?.pq_root_key_id">
+              <span class="mono">Ed25519 + ML-DSA-87 (root {{ d.crypto.pq_root_key_id }})</span>
+              <span class="badge ok" title="The agent requires a valid ML-DSA-87 signature on every profile and command.">post-quantum</span>
+            </template>
+            <template v-else-if="d.crypto?.seen_at">
+              <span class="mono">Ed25519 only</span>
+              <span class="badge warn" title="The agent pins the ML-DSA-87 root from the next profile it receives, once the server has one (mdmctl keys pq-init) and the agent is 0.14.0 or newer.">classical</span>
+            </template>
+            <template v-else>Not recorded yet</template>
+          </dd>
           <dt>Device ID</dt><dd class="mono">{{ d.id }}</dd>
           <dt>Certificate</dt><dd class="mono">{{ d.cert_serial }}<template v-if="d.crypto?.cert_algorithm"> · {{ d.crypto.cert_algorithm }}</template></dd>
           <dt>Enrolled</dt><dd>{{ when(d.enrolled_at) }}</dd>

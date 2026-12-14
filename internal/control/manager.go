@@ -169,8 +169,12 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (*Tenant, error
 	if err != nil {
 		return nil, err
 	}
+	pqRoot, err := signing.GeneratePQKey()
+	if err != nil {
+		return nil, err
+	}
 	hostSeed := randomSeed()
-	sec := &Secrets{AdminToken: randomHex(32), DBPassword: randomHex(24), RootKey: root.Seed(), HostKey: hostSeed}
+	sec := &Secrets{AdminToken: randomHex(32), DBPassword: randomHex(24), RootKey: root.Seed(), PQRootKey: pqRoot.Bytes(), HostKey: hostSeed}
 	sealed, err := m.Sealer.Seal(req.Slug, sec)
 	if err != nil {
 		return nil, err
@@ -242,7 +246,11 @@ func (m *Manager) provision(ctx context.Context, slug string) error {
 	}
 
 	m.step(slug, "issuing a signing key")
-	files, cert, err := IssueServerKeys(ed25519.NewKeyFromSeed(sec.RootKey), slug, m.validity())
+	pqRoot, err := sec.pqRoot()
+	if err != nil {
+		return err
+	}
+	files, cert, err := IssueServerKeys(ed25519.NewKeyFromSeed(sec.RootKey), pqRoot, slug, m.validity())
 	if err != nil {
 		return err
 	}
@@ -675,7 +683,23 @@ func (m *Manager) RotateKey(ctx context.Context, slug string, validFor time.Dura
 		return nil, err
 	}
 	defer m.release(slug)
-	files, cert, err := IssueServerKeys(ed25519.NewKeyFromSeed(sec.RootKey), slug, validFor)
+	// A tenant made before ML-DSA-87 roots existed gets one now. Its
+	// devices pin it from the ed25519 root's endorsement.
+	if len(sec.PQRootKey) == 0 {
+		k, err := signing.GeneratePQKey()
+		if err != nil {
+			return nil, err
+		}
+		if err := m.saveSecrets(slug, func(s *Secrets) { s.PQRootKey = k.Bytes() }); err != nil {
+			return nil, err
+		}
+		sec.PQRootKey = k.Bytes()
+	}
+	pqRoot, err := sec.pqRoot()
+	if err != nil {
+		return nil, err
+	}
+	files, cert, err := IssueServerKeys(ed25519.NewKeyFromSeed(sec.RootKey), pqRoot, slug, validFor)
 	if err != nil {
 		return nil, err
 	}

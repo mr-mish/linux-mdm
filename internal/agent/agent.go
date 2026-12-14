@@ -20,6 +20,7 @@ import (
 
 	"github.com/mr-mish/linux-mdm/internal/pki"
 	"github.com/mr-mish/linux-mdm/internal/protocol"
+	"github.com/mr-mish/linux-mdm/internal/signing"
 )
 
 // ErrRevoked is returned by Run when the server says the device is revoked.
@@ -138,9 +139,11 @@ func (a *Agent) session(ctx context.Context) (bool, error) {
 	defer ws.CloseNow()
 	ws.SetReadLimit(1 << 20)
 
+	info := a.Info()
+	info.PQRootKeyID = a.pqRootKeyID()
 	hello, _ := protocol.NewEnvelope(protocol.TypeHello, protocol.Hello{
 		ProtocolVersion: protocol.Version,
-		Device:          a.Info(),
+		Device:          info,
 		Capabilities:    a.capabilities(),
 	})
 	if err := wsjson.Write(ctx, ws, hello); err != nil {
@@ -282,4 +285,15 @@ func (a *Agent) capabilities() []string {
 		slices.Sort(caps)
 	}
 	return caps
+}
+
+// pqRootKeyID returns the key ID of the pinned ML-DSA-87 root, or "".
+func (a *Agent) pqRootKeyID() string {
+	if a.Engine != nil && a.Engine.Verifier != nil {
+		if pub := a.Engine.Verifier.PQRootKey(); pub != nil {
+			return signing.PQKeyID(pub)
+		}
+		return ""
+	}
+	return a.ID.PQRootKeyID()
 }

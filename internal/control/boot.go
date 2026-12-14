@@ -3,6 +3,7 @@ package control
 import (
 	"bytes"
 	"crypto/ed25519"
+	"crypto/mldsa"
 	"encoding/base64"
 	"encoding/pem"
 	"fmt"
@@ -38,19 +39,20 @@ type BootConfig struct {
 }
 
 // IssueServerKeys makes a signing key for a tenant, certified by its
-// root key, and returns the files of deploy/keys/server.
-func IssueServerKeys(root ed25519.PrivateKey, tenant string, validFor time.Duration) (map[string][]byte, *signing.Cert, error) {
+// root key (and ML-DSA-87 root, if any), and returns the files of
+// deploy/keys/server.
+func IssueServerKeys(root ed25519.PrivateKey, pqRoot *mldsa.PrivateKey, tenant string, validFor time.Duration) (map[string][]byte, *signing.Cert, error) {
 	dir, err := os.MkdirTemp("", "mdm-control-keys-")
 	if err != nil {
 		return nil, nil, err
 	}
 	defer os.RemoveAll(dir)
-	cert, err := keys.IssueSigningKey(root, tenant, dir, validFor)
+	cert, err := keys.IssueSigningKey(root, pqRoot, tenant, dir, validFor)
 	if err != nil {
 		return nil, nil, err
 	}
 	files := map[string][]byte{}
-	for _, name := range []string{"signing.key", "signing.cert.json", "root.pub.json"} {
+	for _, name := range keys.ServerFiles(pqRoot != nil) {
 		b, err := os.ReadFile(filepath.Join(dir, name))
 		if err != nil {
 			return nil, nil, err
@@ -77,6 +79,9 @@ func hostKeyFromSeed(seed []byte) (privPEM []byte, pub string, err error) {
 
 // RepoDir is where the boot script checks out the repository.
 const RepoDir = "/opt/linux-mdm"
+
+// maxUserData is DigitalOcean's cloud-init user-data limit.
+const maxUserData = 64 << 10
 
 // BootScript renders the first-boot script (cloud-init user data). It
 // installs Docker, checks out the repository at the tenant's ref, writes
@@ -106,8 +111,14 @@ func BootScript(c *BootConfig) (string, error) {
 		files = append(files, file{name, base64.StdEncoding.EncodeToString(b)})
 	}
 	sort.Slice(files, func(i, j int) bool { return files[i].Name < files[j].Name })
-	if len(files) != 3 {
-		return "", fmt.Errorf("boot config: want 3 server key files, have %d", len(files))
+	want := keys.ServerFiles(len(files) > 3)
+	if len(files) != len(want) {
+		return "", fmt.Errorf("boot config: want %d server key files, have %d", len(want), len(files))
+	}
+	for _, n := range want {
+		if c.ServerKeys[n] == nil {
+			return "", fmt.Errorf("boot config: server key file %s is missing", n)
+		}
 	}
 	env := fmt.Sprintf("MDM_PUBLIC_HOST=%s\nMDM_ADMIN_TOKEN=%s\nMDM_DB_PASSWORD=%s\n", c.PublicHost, c.AdminToken, c.DBPassword)
 	var buf bytes.Buffer
@@ -121,7 +132,14 @@ func BootScript(c *BootConfig) (string, error) {
 		"HostKey":       base64.StdEncoding.EncodeToString(c.HostKey),
 		"AuthorizedKey": c.AuthorizedKey,
 	})
-	return buf.String(), err
+	if err != nil {
+		return "", err
+	}
+	// DigitalOcean (and most clouds) cap user data at 64 KiB.
+	if buf.Len() > maxUserData {
+		return "", fmt.Errorf("boot config: the first-boot script is %d bytes, over the %d-byte user-data limit", buf.Len(), maxUserData)
+	}
+	return buf.String(), nil
 }
 
 // checkPublicHost refuses addresses devices can't reach. A localhost or

@@ -32,6 +32,19 @@ type Enrollment struct {
 	ServerURL  string            `json:"server_url"`
 	GatewayURL string            `json:"gateway_url"`
 	RootPublic ed25519.PublicKey `json:"root_public_key"`
+	// PQRoot is the pinned ML-DSA-87 root public key, from enrollment or
+	// from the ed25519 root's endorsement in a later bundle. Once set,
+	// every bundle and command must carry a valid ML-DSA-87 signature.
+	PQRoot []byte `json:"pq_root_public_key,omitempty"`
+}
+
+// PQRootKeyID returns the pinned ML-DSA-87 root's key ID, or "".
+func (e *Enrollment) PQRootKeyID() string {
+	pub, err := signing.ParsePQPublicKey(e.PQRoot)
+	if len(e.PQRoot) == 0 || err != nil {
+		return ""
+	}
+	return signing.PQKeyID(pub)
 }
 
 // Identity is everything the agent needs to connect.
@@ -87,4 +100,39 @@ func IsRevoked(dir string) bool {
 func IsEnrolled(dir string) bool {
 	_, err := os.Stat(filepath.Join(dir, fileState))
 	return err == nil
+}
+
+// Verifier returns the bundle and command verifier for this identity. It
+// holds the pinned ML-DSA-87 root, if any; when a bundle introduces one,
+// it is pinned in stateDir's enrollment.json (if stateDir is set).
+func (id *Identity) Verifier(stateDir string) (*signing.Verifier, error) {
+	v := &signing.Verifier{RootPub: id.RootPublic, TenantID: id.TenantID}
+	if len(id.PQRoot) > 0 {
+		pub, err := signing.ParsePQPublicKey(id.PQRoot)
+		if err != nil {
+			return nil, fmt.Errorf("pinned ML-DSA-87 root: %w", err)
+		}
+		v.PQRoot = pub
+	}
+	if stateDir != "" {
+		v.PinPQRoot = func(end *signing.RootEndorsement) error {
+			var e Enrollment
+			if err := signing.ReadJSON(filepath.Join(stateDir, fileState), &e); err != nil {
+				return err
+			}
+			e.PQRoot = end.PQPublicKey
+			return writeJSONAtomic(filepath.Join(stateDir, fileState), &e, 0o600)
+		}
+	}
+	return v, nil
+}
+
+// writeJSONAtomic replaces path with v as JSON, so a crash leaves either
+// the old or the new file.
+func writeJSONAtomic(path string, v any, perm os.FileMode) error {
+	tmp := path + ".tmp"
+	if err := signing.WriteJSON(tmp, v, perm); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
 }

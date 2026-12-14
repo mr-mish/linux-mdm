@@ -14,7 +14,8 @@ import (
 func testBoot(t *testing.T) *BootConfig {
 	t.Helper()
 	root, _ := signing.GenerateKey()
-	files, _, err := IssueServerKeys(root, "acme", time.Hour)
+	pqRoot, _ := signing.GeneratePQKey()
+	files, _, err := IssueServerKeys(root, pqRoot, "acme", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,6 +36,7 @@ func TestBootScript(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Logf("boot script with ML-DSA-87 keys: %d bytes (limit %d)", len(s), maxUserData)
 	for _, want := range []string{"#!/bin/bash", "git clone -q 'https://github.com/mr-mish/linux-mdm' /opt/linux-mdm", "--detach 'v0.10.0'", "chown -R 65532:65532 deploy/keys/server", "docker compose -f deploy/docker-compose.yml up -d --build", "/var/lib/mdm-provisioned", "PasswordAuthentication no"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("boot script lacks %q", want)

@@ -3,6 +3,7 @@ package main
 
 import (
 	"bytes"
+	"crypto/mldsa"
 	"crypto/x509"
 	"encoding/json"
 	"flag"
@@ -25,10 +26,12 @@ import (
 const usageText = `usage: mdmctl <command> [flags]
 
 key management (offline):
-  keys init    --out DIR [--tenant default] [--valid-days 90]
-               create a root key (DIR/root) and a signing key (DIR/server)
+  keys init    --out DIR [--tenant default] [--valid-days 90] [--classical-only]
+               create ed25519 + ML-DSA-87 root keys (DIR/root) and signing keys (DIR/server)
   keys rotate  --root DIR/root/root.key --server-dir DIR/server [--tenant default] [--valid-days 90]
                issue a new signing key; devices keep working without re-enrolling
+  keys pq-init --root DIR/root/root.key --server-dir DIR/server [--tenant default] [--valid-days 90]
+               add an ML-DSA-87 root to an ed25519-only tenant; devices pin it without re-enrolling
 
 server admin (uses MDM_SERVER, MDM_ADMIN_TOKEN, MDM_CA_FILE):
   token create [--label NAME] [--ttl-hours 24]   print an enrollment string
@@ -102,6 +105,8 @@ func main() {
 		keysInit(args)
 	case "keys rotate":
 		keysRotate(args)
+	case "keys pq-init":
+		keysPQInit(args)
 	case "token create":
 		tokenCreate(args)
 	case "devices list":
@@ -235,11 +240,12 @@ func keysInit(args []string) {
 	out := fs.String("out", "", "output directory")
 	tenant := fs.String("tenant", store.DefaultTenant, "tenant ID")
 	days := fs.Int("valid-days", 90, "signing key validity in days")
+	classical := fs.Bool("classical-only", false, "skip the ML-DSA-87 root (not recommended)")
 	fs.Parse(args)
 	if *out == "" {
 		die("--out is required")
 	}
-	rootPath := filepath.Join(*out, "root", "root.key")
+	rootPath := filepath.Join(*out, "root", keys.RootKeyFile)
 	if _, err := os.Stat(rootPath); err == nil {
 		die("%s already exists; use `mdmctl keys rotate` to issue a new signing key", rootPath)
 	}
@@ -250,21 +256,35 @@ func keysInit(args []string) {
 	if err := signing.WriteKey(rootPath, "root", root); err != nil {
 		die("%v", err)
 	}
-	cert, err := keys.IssueSigningKey(root, *tenant, filepath.Join(*out, "server"), time.Duration(*days)*24*time.Hour)
+	var pqRoot *mldsa.PrivateKey
+	if !*classical {
+		if pqRoot, err = signing.GeneratePQKey(); err != nil {
+			die("%v", err)
+		}
+		if err := signing.WritePQKey(filepath.Join(*out, "root", keys.PQRootKeyFile), "root", pqRoot); err != nil {
+			die("%v", err)
+		}
+	}
+	cert, err := keys.IssueSigningKey(root, pqRoot, *tenant, filepath.Join(*out, "server"), time.Duration(*days)*24*time.Hour)
 	if err != nil {
 		die("%v", err)
 	}
-	fmt.Printf("Root key:    %s  (key id %s). Keep this offline; the server must not have it.\n", rootPath, cert.RootKeyID)
+	fmt.Printf("Root keys:   %s  (key id %s", filepath.Join(*out, "root"), cert.RootKeyID)
+	if cert.PQ != nil {
+		fmt.Printf(", ML-DSA-87 %s", cert.PQ.RootKeyID)
+	}
+	fmt.Println("). Keep them offline; the server must not have them.")
 	fmt.Printf("Server keys: %s  (signing key %s, valid until %s)\n", filepath.Join(*out, "server"), cert.KeyID, cert.NotAfter.Format(time.DateOnly))
 }
 
 func keysRotate(args []string) {
 	fs := flag.NewFlagSet("keys rotate", flag.ExitOnError)
-	rootPath := fs.String("root", "", "path to root.key")
+	rootPath := fs.String("root", "", "path to root.key (root-pq.key next to it is used too)")
 	serverDir := fs.String("server-dir", "", "server key directory to update")
 	tenant := fs.String("tenant", store.DefaultTenant, "tenant ID")
 	days := fs.Int("valid-days", 90, "signing key validity in days")
 	fs.Parse(args)
+	tenantFromServerDir(fs, tenant, *serverDir)
 	if *rootPath == "" || *serverDir == "" {
 		die("--root and --server-dir are required")
 	}
@@ -272,11 +292,73 @@ func keysRotate(args []string) {
 	if err != nil {
 		die("%v", err)
 	}
-	cert, err := keys.IssueSigningKey(root, *tenant, *serverDir, time.Duration(*days)*24*time.Hour)
+	pqRoot, err := keys.ReadPQRootBeside(*rootPath)
 	if err != nil {
 		die("%v", err)
 	}
-	fmt.Printf("New signing key %s, valid until %s. Restart the server to use it.\n", cert.KeyID, cert.NotAfter.Format(time.DateOnly))
+	cert, err := keys.IssueSigningKey(root, pqRoot, *tenant, *serverDir, time.Duration(*days)*24*time.Hour)
+	if err != nil {
+		die("%v", err)
+	}
+	kind := "ed25519"
+	if cert.PQ != nil {
+		kind = "ed25519 + ML-DSA-87"
+	}
+	fmt.Printf("New signing key %s (%s), valid until %s. Restart the server to use it.\n", cert.KeyID, kind, cert.NotAfter.Format(time.DateOnly))
+}
+
+// tenantFromServerDir takes the tenant from the server key directory's
+// root.pub.json when --tenant wasn't given, so a rotation can't silently
+// switch a server to another tenant ID.
+func tenantFromServerDir(fs *flag.FlagSet, tenant *string, serverDir string) {
+	set := false
+	fs.Visit(func(f *flag.Flag) { set = set || f.Name == "tenant" })
+	var rp keys.RootPublic
+	if serverDir == "" || signing.ReadJSON(filepath.Join(serverDir, keys.RootPublicFile), &rp) != nil || rp.TenantID == "" {
+		return
+	}
+	if !set {
+		*tenant = rp.TenantID
+	} else if *tenant != rp.TenantID {
+		die("--tenant %s, but %s is for tenant %s", *tenant, filepath.Join(serverDir, keys.RootPublicFile), rp.TenantID)
+	}
+}
+
+// keysPQInit adds an ML-DSA-87 root to a tenant that has only an ed25519
+// root, and issues a hybrid signing key. Enrolled devices pin the new root
+// from the ed25519 root's endorsement on their next bundle.
+func keysPQInit(args []string) {
+	fs := flag.NewFlagSet("keys pq-init", flag.ExitOnError)
+	rootPath := fs.String("root", "", "path to root.key; root-pq.key is created next to it")
+	serverDir := fs.String("server-dir", "", "server key directory to update")
+	tenant := fs.String("tenant", store.DefaultTenant, "tenant ID")
+	days := fs.Int("valid-days", 90, "signing key validity in days")
+	fs.Parse(args)
+	tenantFromServerDir(fs, tenant, *serverDir)
+	if *rootPath == "" || *serverDir == "" {
+		die("--root and --server-dir are required")
+	}
+	pqPath := filepath.Join(filepath.Dir(*rootPath), keys.PQRootKeyFile)
+	if _, err := os.Stat(pqPath); err == nil {
+		die("%s already exists; use `mdmctl keys rotate` to issue a new signing key", pqPath)
+	}
+	root, err := signing.ReadKey(*rootPath)
+	if err != nil {
+		die("%v", err)
+	}
+	pqRoot, err := signing.GeneratePQKey()
+	if err != nil {
+		die("%v", err)
+	}
+	if err := signing.WritePQKey(pqPath, "root", pqRoot); err != nil {
+		die("%v", err)
+	}
+	cert, err := keys.IssueSigningKey(root, pqRoot, *tenant, *serverDir, time.Duration(*days)*24*time.Hour)
+	if err != nil {
+		die("%v", err)
+	}
+	fmt.Printf("ML-DSA-87 root %s written to %s. Keep it offline with root.key.\n", cert.PQ.RootKeyID, pqPath)
+	fmt.Printf("New hybrid signing key %s, valid until %s. Restart the server to use it; devices pin the new root on their next update.\n", cert.KeyID, cert.NotAfter.Format(time.DateOnly))
 }
 
 // --- API client ---

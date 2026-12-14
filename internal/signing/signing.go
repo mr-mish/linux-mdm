@@ -6,10 +6,18 @@
 // signed by a signing key that the root has certified and that is within
 // its validity window. Signing keys can be rotated by issuing a new
 // certificate; devices never need to re-enroll.
+//
+// The hierarchy is hybrid post-quantum (see pq.go): next to each ed25519
+// key there can be an ML-DSA-87 key (FIPS 204). The ML-DSA-87 root also
+// certifies the signing certificate, and every envelope carries an
+// ML-DSA-87 signature as well as the ed25519 one. Agents that have pinned
+// the ML-DSA-87 root require both chains to verify; older agents ignore
+// the new fields and keep checking ed25519 only.
 package signing
 
 import (
 	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -19,6 +27,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 )
 
@@ -38,11 +47,16 @@ type Cert struct {
 	NotAfter  time.Time         `json:"not_after"`
 	RootKeyID string            `json:"root_key_id"`
 	Signature []byte            `json:"signature,omitempty"`
+	// PQ is the ML-DSA-87 half of the certificate; nil for a classical
+	// tenant. It is not covered by the ed25519 signature, so agents that
+	// predate it verify the same bytes as before.
+	PQ *PQCert `json:"pq,omitempty"`
 }
 
 func (c *Cert) signedBytes() ([]byte, error) {
 	cp := *c
 	cp.Signature = nil
+	cp.PQ = nil
 	b, err := json.Marshal(cp)
 	if err != nil {
 		return nil, err
@@ -98,6 +112,12 @@ type Envelope struct {
 	Payload   []byte `json:"payload"`
 	Signature []byte `json:"signature"`
 	Cert      *Cert  `json:"cert"`
+	// PQSignature is the ML-DSA-87 signature of the payload by the
+	// signing key in Cert.PQ.
+	PQSignature []byte `json:"pq_signature,omitempty"`
+	// Endorsement introduces the tenant's ML-DSA-87 root to agents that
+	// have pinned only the ed25519 root.
+	Endorsement *RootEndorsement `json:"root_endorsement,omitempty"`
 }
 
 func envelopeMessage(payload []byte) []byte {
@@ -108,28 +128,76 @@ func envelopeMessage(payload []byte) []byte {
 type Signer struct {
 	Key  ed25519.PrivateKey
 	Cert *Cert
+	// PQKey is the ML-DSA-87 signing key certified in Cert.PQ, and
+	// Endorsement the root endorsement sent along; both nil for a
+	// classical tenant.
+	PQKey       *mldsa.PrivateKey
+	Endorsement *RootEndorsement
 }
 
 // Sign wraps payload in a signed envelope.
 func (s *Signer) Sign(payload []byte) *Envelope {
-	return &Envelope{
+	e := &Envelope{
 		Payload:   payload,
 		Signature: ed25519.Sign(s.Key, envelopeMessage(payload)),
 		Cert:      s.Cert,
 	}
+	if s.PQKey != nil {
+		sig, err := s.PQKey.Sign(nil, payload, &mldsa.Options{Context: ctxBundle})
+		if err != nil {
+			// Only fails for a bad context string, which is a constant.
+			panic("signing: ML-DSA-87 sign: " + err.Error())
+		}
+		e.PQSignature = sig
+		e.Endorsement = s.Endorsement
+	}
+	return e
 }
 
 // Verifier checks envelopes on the device.
 type Verifier struct {
 	RootPub  ed25519.PublicKey
 	TenantID string
+	// PQRoot is the pinned ML-DSA-87 root. Once set, every envelope must
+	// also carry a valid ML-DSA-87 chain: there is no way back to
+	// ed25519 only. Read and set it with PQRootKey and pin.
+	PQRoot *mldsa.PublicKey
+	// PinPQRoot persists an ML-DSA-87 root that an envelope introduced
+	// with an endorsement from RootPub. Without it the endorsement is
+	// ignored and the verifier stays classical.
+	PinPQRoot func(*RootEndorsement) error
 	// RevokedKeyIDs lists signing keys that must no longer be trusted.
 	RevokedKeyIDs map[string]bool
 	Now           func() time.Time
+
+	mu sync.Mutex // guards PQRoot
 }
 
 // Open verifies an envelope and returns its payload.
 func (v *Verifier) Open(e *Envelope) ([]byte, error) {
+	payload, err := v.openClassical(e)
+	if err != nil {
+		return nil, err
+	}
+	pq, err := v.pqRoot(e)
+	if err != nil {
+		return nil, err
+	}
+	if pq == nil {
+		return payload, nil
+	}
+	pub, err := e.Cert.VerifyPQ(pq, v.TenantID)
+	if err != nil {
+		return nil, err
+	}
+	if err := mldsa.Verify(pub, e.Payload, e.PQSignature, &mldsa.Options{Context: ctxBundle}); err != nil {
+		return nil, errors.New("bundle ML-DSA-87 signature invalid")
+	}
+	return payload, nil
+}
+
+// openClassical checks the ed25519 chain.
+func (v *Verifier) openClassical(e *Envelope) ([]byte, error) {
 	if e == nil || e.Cert == nil {
 		return nil, errors.New("unsigned bundle")
 	}
@@ -152,7 +220,9 @@ func (v *Verifier) Open(e *Envelope) ([]byte, error) {
 // --- key files ---
 
 type keyFile struct {
-	Kind       string `json:"kind"`
+	Kind string `json:"kind"`
+	// Algorithm is "ML-DSA-87" for post-quantum keys; empty means ed25519.
+	Algorithm  string `json:"algorithm,omitempty"`
 	PrivateKey string `json:"private_key"`
 }
 
@@ -180,6 +250,9 @@ func ReadKey(path string) (ed25519.PrivateKey, error) {
 	var kf keyFile
 	if err := json.Unmarshal(b, &kf); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if kf.Algorithm != "" {
+		return nil, fmt.Errorf("%s: an %s key, not ed25519", path, kf.Algorithm)
 	}
 	seed, err := base64.StdEncoding.DecodeString(kf.PrivateKey)
 	if err != nil || len(seed) != ed25519.SeedSize {

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/mr-mish/linux-mdm/internal/declaration"
+	"github.com/mr-mish/linux-mdm/internal/signing"
 )
 
 // Version is the wire protocol version. The agent sends it in Hello and
@@ -74,6 +75,9 @@ type DeviceInfo struct {
 	// Agents before 0.12.0 send neither.
 	FIPSMode   bool   `json:"fips_mode,omitempty"`
 	FIPSModule string `json:"fips_module,omitempty"`
+	// PQRootKeyID is the ML-DSA-87 root the agent has pinned, if any
+	// (agents from 0.14.0).
+	PQRootKeyID string `json:"pq_root_key_id,omitempty"`
 }
 
 // EnrollRequest is POSTed to /v1/enroll.
@@ -91,6 +95,9 @@ type EnrollResponse struct {
 	CA          []byte `json:"ca"`          // PEM CA certificate
 	RootPublic  []byte `json:"root_public_key"`
 	GatewayURL  string `json:"gateway_url"`
+	// RootEndorsement introduces the tenant's ML-DSA-87 root; nil for a
+	// tenant without one.
+	RootEndorsement *signing.RootEndorsement `json:"root_endorsement,omitempty"`
 }
 
 // Message types on the WebSocket.
@@ -227,6 +234,9 @@ type AgentPackage struct {
 	Format string `json:"format"` // deb or rpm
 	Arch   string `json:"arch"`   // dpkg architecture (amd64, arm64) or rpm arch (x86_64, aarch64)
 	SHA256 string `json:"sha256"`
+	// SHA384 is checked too by agents from 0.14.0 (CNSA 2.0 asks for
+	// SHA-384); older agents check SHA256 only.
+	SHA384 string `json:"sha384,omitempty"`
 	Size   int64  `json:"size"`
 }
 
