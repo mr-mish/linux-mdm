@@ -214,6 +214,13 @@ type Command struct {
 // from the server.
 const ActionUpdateAgent = "update_agent"
 
+// ActionLostMode keeps every session locked and refuses new logins,
+// showing LostMessage and LostPhone, until ActionClearLostMode.
+const (
+	ActionLostMode      = "lost_mode"
+	ActionClearLostMode = "clear_lost_mode"
+)
+
 // AgentPackage is one agent package the server offers at /downloads/Name.
 type AgentPackage struct {
 	Name   string `json:"name"`

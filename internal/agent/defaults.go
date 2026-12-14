@@ -5,7 +5,11 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mr-mish/linux-mdm/internal/osinfo"
@@ -54,7 +58,44 @@ func Facts() map[string]any {
 		"os.kernel":       i.Kernel,
 		"os.arch":         i.Arch,
 		"device.hostname": i.Hostname,
+		"device.serial":   i.Serial,
 		"agent.version":   i.AgentVersion,
+	}
+}
+
+// LoginFacts adds who is logged in: login.users (user names of the
+// logged-in sessions, sorted, joined by ", ") and login.last_user (the
+// console user now, or the last one seen, kept in dir across restarts).
+func LoginFacts(dir string, base func() map[string]any, sessions func() map[string]string, console func() string) func() map[string]any {
+	var mu sync.Mutex
+	path := filepath.Join(dir, "last-user")
+	return func() map[string]any {
+		m := base()
+		if m == nil {
+			m = map[string]any{}
+		}
+		seen := map[string]bool{}
+		var users []string
+		for _, u := range sessions() {
+			if !seen[u] {
+				seen[u] = true
+				users = append(users, u)
+			}
+		}
+		sort.Strings(users)
+		m["login.users"] = strings.Join(users, ", ")
+		mu.Lock()
+		defer mu.Unlock()
+		last := console()
+		if last != "" {
+			if b, _ := os.ReadFile(path); strings.TrimSpace(string(b)) != last {
+				_ = os.WriteFile(path, []byte(last+"\n"), 0o600)
+			}
+		} else if b, err := os.ReadFile(path); err == nil {
+			last = strings.TrimSpace(string(b))
+		}
+		m["login.last_user"] = last
+		return m
 	}
 }
 
@@ -62,13 +103,14 @@ func Facts() map[string]any {
 // interval is how often the agent re-checks the host for drift (0 = 5m).
 func NewDefault(id *Identity, stateDir string, interval time.Duration, log *slog.Logger) (*Agent, error) {
 	a := &Agent{ID: id, Info: osinfo.Collect, Log: log, Dir: stateDir, Lock: LockSessions(sys.Real{}), Control: true,
-		Updater: &Updater{Host: sys.Real{}, Current: version.Version}}
+		Updater: &Updater{Host: sys.Real{}, Current: version.Version},
+		Lost:    &LostMode{Host: sys.Real{}, Dir: stateDir, Log: log}}
 	eng, err := NewEngine(&Engine{
 		Dir:      stateDir,
 		DeviceID: id.DeviceID,
 		Verifier: &signing.Verifier{RootPub: id.RootPublic, TenantID: id.TenantID},
 		Plugins:  DefaultPlugins(sys.Real{}, a.Probe()),
-		Facts:    Facts,
+		Facts:    LoginFacts(stateDir, Facts, Sessions, ConsoleUser),
 		Interval: interval,
 		Log:      log,
 		Host:     sys.Real{},

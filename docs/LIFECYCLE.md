@@ -42,8 +42,8 @@ PF3ABC12,,,ann@example.com,company,IT-0042,Finance;Laptops,
 ,,pi-lab-07,,shared,,Lab,Raspberry Pi in the lab
 ```
 
-Agents from 0.13.0 report the hardware serial (DMI). Older agents only
-match by machine ID or hostname.
+Agents from 0.13.0 report the hardware serial. Older agents only match
+by machine ID or hostname.
 
 ### Re-enrollment
 
@@ -60,11 +60,36 @@ resetting `/etc/machine-id`. The audit log notes the duplicate.
 ### Lost mode
 
 Lost mode (`lost_mode` action, with an optional message and phone
-number; the defaults are lifecycle settings) keeps the device's sessions
-locked and shows the message on screen. `clear_lost_mode` ends it. If
-the device is offline, it gets the command when it connects. Agents
-before 0.13.0 don't know Lost mode and report the action as failed; the
-server still shows the device as lost.
+number; the defaults are lifecycle settings) turns a device into a
+brick for anyone without root, until `clear_lost_mode`:
+
+- every desktop session is locked, and locked again within seconds if
+  someone unlocks it;
+- new logins are refused with the message, through `/etc/nologin`
+  (pam_nologin: the login screen, TTYs and SSH, except for root);
+- desktop sessions get the message as a notification every few minutes.
+
+The agent keeps Lost mode across reboots, and an offline device gets the
+command when it connects. Retiring the device ends Lost mode; revoking it
+does not (a revoked lost device stays locked). A `/etc/nologin` the agent
+did not write is left alone. Agents before 0.13.0 don't know Lost mode
+and report the action as failed; the server still shows the device as
+lost.
+
+## Who logs in
+
+Agents from 0.13.0 report `login.users` (users logged in now) and
+`login.last_user` (the console user now, or the last one seen). The
+device shows the last user, and an unassigned device suggests the
+directory user it matches (same user name, or the part of the user name
+or email before `@`; root and deprovisioned users never match). With the
+`auto_assign` setting on, an unassigned device is given to that user as
+soon as they log in; turning the setting on also assigns the unassigned
+devices that already reported a matching login. Both fields work in smart groups.
+
+They also report the hardware serial (`device.serial`): DMI on PCs and
+VMs, the device tree on a Raspberry Pi. Placeholders such as "To Be
+Filled By O.E.M." are ignored.
 
 ## User states
 
@@ -129,6 +154,7 @@ timeline.
 | `device.asset_tag`, `device.serial` | text |
 | `device.needs_review`, `device.lost` | `true` or `false` |
 | `user.state` | the owner's state |
+| `login.users`, `login.last_user` | who is logged in, who logged in last |
 
 ## Settings
 
@@ -142,6 +168,7 @@ only the fields it names), or `mdmctl lifecycle show|set`:
 | `lost_message` | "This device is locked by IT. Please return it." |
 | `lost_phone` | empty |
 | `reenroll_keep_user` | `true` |
+| `auto_assign` | `false` |
 
 ## API
 
