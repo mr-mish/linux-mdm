@@ -103,6 +103,7 @@ export default defineConfig({
           { text: 'Trust model', link: '/security/trust-model' },
           { text: 'Signing keys', link: '/security/signing-keys' },
           { text: 'Post-quantum and FIPS', link: '/security/post-quantum' },
+          { text: 'CNSA 2.0 and FIPS compliance', link: '/security/compliance' },
         ],
       },
       {

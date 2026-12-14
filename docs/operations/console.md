@@ -47,6 +47,10 @@ Users, user groups and **Okta SCIM** tokens (admins only). A user's page shows s
 
 Pre-stage records (add, edit, delete), **Import pre-stage CSV** and **Import assignments** with a **Dry run**, and the lifecycle settings: inactive days, offboarding rule, default Lost mode message and phone, keep the user on re-enrollment, assign devices to the user who logs in. See [Lifecycles](../people/lifecycle.md).
 
+## Security
+
+**Fleet** (how many devices meet CNSA 2.0), **Server** (crypto module, device CAs, signing keys), **Crypto profile** (**Compatible** or **CNSA 2.0 only**, admins only, with a confirmation before enforcing), a per-device table of what each device lacks, and **Known limits**. See [CNSA 2.0 and FIPS compliance](../security/compliance.md).
+
 ## Audit log
 
 Every change and action with who did it and when. Read-only.

@@ -66,6 +66,7 @@ Enrollment, settings and managed configuration are untouched by an update. The s
 | 0.13.0 | Lost mode, `login.users`, `login.last_user`, `device.serial` |
 | 0.14.0 | ML-DSA-87 signature checks, SHA-384 package hashes |
 | 0.15.0 | ML-DSA-87 device certificates, post-quantum server chain |
+| 0.16.0 | No agent changes (server: Security page and CNSA 2.0 crypto profile) |
 
 ## Releasing a new version
 

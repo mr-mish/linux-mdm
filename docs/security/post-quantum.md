@@ -74,10 +74,9 @@ Not accurate, and not to be said: "FIPS validated product", "FIPS certified", "C
 - **Browsers** don't support ML-DSA certificates yet, so the console uses the ECDSA certificate.
 - **Keys are files.** The online signing key and the CA keys are files readable only by the server's user; KMS/HSM support is planned.
 
-## Coming with PR #21
+## Security page and crypto profile (0.16.0)
 
-[PR #21](https://github.com/mr-mish/linux-mdm/pull/21) (phase D, version 0.16.0) is open. When it merges:
+- **Console → Security** shows how many devices meet CNSA 2.0, the server's crypto module, device CAs and signing keys, and a per-device table listing what each device lacks.
+- **Crypto profile** (`GET`/`PUT /v1/admin/settings/crypto`, admin to change, audited as `settings.crypto`): `compatible` (default) or `cnsa2`. `cnsa2` can only be switched on when the server runs the validated module and has both the ML-DSA-87 device CA and root. Under it a device needs ML-KEM-1024, an ML-DSA-87 device and server certificate, the ML-DSA-87 root pinned and FIPS mode; a device that only lacks its certificate is told to re-key, any other is refused until it meets the profile.
 
-- **Console Security page**: "N of M devices meet CNSA 2.0", the server's module, CAs and signing, and a per-device table that lists what each device lacks.
-- **Crypto profile** setting (`GET`/`PUT /v1/admin/settings/crypto`, admin): `compatible` (default) or `cnsa2`. `cnsa2` can only be turned on when the server runs the validated module and has both the ML-DSA-87 device CA and root; under it, a device must have ML-KEM-1024, an ML-DSA-87 device and server certificate, the ML-DSA-87 root pinned and FIPS mode to connect, and devices that fall short are disconnected (they can still re-key).
-- **`docs/COMPLIANCE.md`**: the claims table, every algorithm with how to check and enforce it, and the known gaps. This page will absorb it.
+What we claim, every algorithm, how to check and enforce it, and the known gaps (AES-128-GCM TLS record cipher, classical first contact at enrollment, HTTPS proxies, browsers) are on [CNSA 2.0 and FIPS compliance](./compliance.md).

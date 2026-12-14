@@ -1,6 +1,6 @@
 # HTTP API
 
-Everything the console and `mdmctl` do goes through the server's HTTP API on port 8443. This page lists every route on `main` (0.15.0) and the role it needs. The feature pages explain the request bodies in context; follow the links.
+Everything the console and `mdmctl` do goes through the server's HTTP API on port 8443. This page lists every route on `main` (0.16.0) and the role it needs. The feature pages explain the request bodies in context; follow the links.
 
 ## Calling the API
 
@@ -102,6 +102,9 @@ curl -s --cacert ca.crt -X POST https://mdm.example:8443/v1/auth/login \
 | `GET /v1/admin/user-groups`, `GET /v1/admin/user-groups/{id}` | viewer | [Users and roles](../people/users.md) |
 | `POST /v1/admin/user-groups`, `PUT`/`DELETE /v1/admin/user-groups/{id}` | admin | [Users and roles](../people/users.md) |
 | `GET /v1/admin/scim`, `POST /v1/admin/scim/tokens`, `DELETE /v1/admin/scim/tokens/{id}` | admin | [Okta SCIM](../people/okta-scim.md) |
+| `GET /v1/admin/security` | viewer | [CNSA 2.0 and FIPS compliance](../security/compliance.md): server and per-device crypto posture |
+| `GET /v1/admin/settings/crypto` | viewer | [CNSA 2.0 and FIPS compliance](../security/compliance.md#enforcing-cnsa-2-0) |
+| `PUT /v1/admin/settings/crypto` | admin | Switch the crypto profile `compatible` / `cnsa2` |
 | `GET /v1/admin/settings/lifecycle` | viewer | [Lifecycle](../people/lifecycle.md) |
 | `PUT /v1/admin/settings/lifecycle` | admin | [Lifecycle](../people/lifecycle.md) |
 | `GET /v1/admin/audit` | viewer | The audit log |
@@ -115,7 +118,3 @@ Under `/scim/v2`, authenticated with a SCIM bearer token made in the console (no
 | `GET /scim/v2/ServiceProviderConfig`, `ResourceTypes`, `Schemas` | Discovery |
 | `GET`, `POST /scim/v2/Users`; `GET`, `PUT`, `PATCH`, `DELETE /scim/v2/Users/{id}` | Users. `DELETE` deprovisions (soft delete), it does not purge |
 | `GET`, `POST /scim/v2/Groups`; `GET`, `PUT`, `PATCH`, `DELETE /scim/v2/Groups/{id}` | Groups, which become user groups |
-
-## Coming with PR #21
-
-PR #21 adds `GET`/`PUT /v1/admin/settings/crypto` (the `compatible` / `cnsa2` crypto profile, admin to change) behind the console's Security page. See [Post-quantum](../security/post-quantum.md).

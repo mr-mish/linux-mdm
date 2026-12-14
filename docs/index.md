@@ -51,5 +51,5 @@ features:
 | Fix something | [Troubleshooting](./operations/troubleshooting.md) |
 
 ::: info What these docs cover
-These pages describe the code on the `main` branch, version **0.15.0**. Two features are written up ahead of time because their pull requests are still open: [Self Service](./automation/self-service.md) (PR #11) and the console Security page with the CNSA 2.0 crypto profile (PR #21, see [Post-quantum and FIPS](./security/post-quantum.md#coming-with-pr-21)). Each says so at the top.
+These pages describe the code on the `main` branch, version **0.16.0**. [Self Service](./automation/self-service.md) is written up ahead of time because its pull request (#11) is still open; the page says so at the top.
 :::
